@@ -27,6 +27,20 @@ All inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`. The ag
 | `Processed/` | Recordings that are finished |
 | `Failed/` | Recordings that failed, with a `.log` file saying why. Fix the cause and move the recording back to `Inbox/` to try again |
 
+If a results folder with the same name already exists (for example two weeks both called `Sunday Service`), the new results go in `Done/Sunday Service (2)/`. Nothing is overwritten.
+
+### Safety guard
+
+The code only allows these actions, and it checks every request to Dropbox, so a bug or a confused agent can't get around them:
+
+- **Never deletes anything.** Deleting isn't one of the allowed actions.
+- **Only touches `Inbox/`, `Done/`, `Processed/` and `Failed/`.**
+- **Only reads recordings from `Inbox/`, and only adds results to `Done/` and `Failed/`.**
+- **Only moves a recording from `Inbox/` to `Processed/` or `Failed/`.**
+- **Never overwrites a file.** If the name is taken, the new file gets a number.
+
+To see what a run *would* do without changing anything: `python cloud_run.py --dry-run`. The tests for the guard: `python -m unittest discover -s tests -v`.
+
 ## One-time setup
 
 ### 1. Create the Dropbox app (5 minutes)
@@ -64,7 +78,7 @@ At https://claude.ai/code, open the environment settings (the environment is cal
   ```
   `api.anthropic.com` is already allowed.
 - **Keys:**
-  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN` in as **environment variables**.
+  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN` in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
   - Make separate keys just for this agent, with a spending limit where the service offers one. Anything in an environment variable can be read inside the agent's workspace, so a separate key can be switched off without affecting anything else.
   - *Later:* Deepgram and Groq could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
 
@@ -89,5 +103,6 @@ Then try a full service.
 - **It's a preview feature.** Limits such as the maximum run time aren't published, so the first full-service test is what tells us it fits.
 - **It belongs to one person's Claude account.** If that person leaves, it stops. Set it up from a shared production account if possible.
 - **It can occasionally pause** to ask permission for an unusual action. The run's page on claude.ai shows this.
-- **Cost:** each run uses a little of the Team plan, plus about $0.55 per service in API costs. Deepgram's share comes from the free credit.
+- **AI review is off for now.** Without `ANTHROPIC_API_KEY` the agent skips it and delivers the transcripts and captions (`.combined.*` is the best version). Add the key later to turn it on.
+- **Cost:** each run uses a little of the Team plan, plus about $0.25 per service in transcription costs (about $0.30 more with the AI review). Deepgram's share comes from the free credit.
 - **Retries:** if a run is interrupted before it finishes, the recording stays in `Inbox/` and is picked up next time. That re-transcribes it, which costs about $0.25 more.

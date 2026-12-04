@@ -67,7 +67,7 @@ def main():
     print("3/3 AI review...")
     try:
         review.run(args.audio, args.out)
-    except SystemExit as e:
+    except (SystemExit, Exception) as e:  # the transcripts are done either way; don't fail the recording
         print(f"    Review skipped. {e} The merged transcript is ready; run review.py later.")
 
 
