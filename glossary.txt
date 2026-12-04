@@ -1,0 +1,13 @@
+# C3 word list: correct spellings of names and terms that come up in services and podcasts.
+# One per line. Anything after # is ignored.
+# Used by review.py now; planned to also be sent to Deepgram/Whisper when transcribing.
+# Only add spellings you have confirmed. A wrong entry here spreads the mistake everywhere.
+
+C3
+C3 Church
+
+# To confirm (models heard these differently in the 2nd service; remove the # once you know the right spelling):
+# Lorne            # or Lauren? pastor's name
+# Nipawin          # town in Saskatchewan (models wrote Nippowin / Nipowin)
+# Tebbett          # or Tebbitt?
+# Bakewell
