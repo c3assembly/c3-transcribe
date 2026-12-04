@@ -1,0 +1,93 @@
+# Running it with a Claude cloud agent (no server)
+
+A Claude Code **scheduled task** runs in Anthropic's cloud on our Claude Team plan. Each week it picks up new recordings from Dropbox, runs the whole pipeline (`process.py`: transcribe, merge, AI review) and puts the results back in Dropbox. There's no server to rent or look after.
+
+```
+Church PC                                   Claude cloud agent (weekly, or on demand)
+─────────                                   ─────────────────────────────────────────
+Shrink the recording to small audio   →     python cloud_run.py
+Save it in Dropbox: Apps/Podcast_automation/  downloads each file in /Inbox
+                     Inbox/                   runs process.py
+                                              uploads results to /Done/<name>/
+Results appear in Apps/Podcast_automation/Done  moves the recording to /Processed (or /Failed)
+```
+
+**Why the recording is shrunk first:** a 10–15 GB service video is too big to move to the cloud every week, and the cloud agent has limited disk space. Speech recognition only needs plain mono audio, which is about 10–50 MB per hour, with the same accuracy. Billing is by length, not size, so this costs nothing extra.
+
+Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
+
+## Dropbox folders
+
+All inside the app's own folder, `Dropbox/Apps/Podcast_automation/`. The agent can't see anything else in the church Dropbox.
+
+| Folder | What's in it |
+|---|---|
+| `Inbox/` | Recordings waiting to be processed |
+| `Done/<name>/` | Results. Start with `<name>.review.md` (the listening list); captions are the `.srt` files |
+| `Processed/` | Recordings that are finished |
+| `Failed/` | Recordings that failed, with a `.log` file saying why. Fix the cause and move the recording back to `Inbox/` to try again |
+
+## One-time setup
+
+### 1. Create the Dropbox app (5 minutes)
+
+1. Sign in to the church Dropbox account, then go to https://www.dropbox.com/developers/apps and click **Create app**.
+2. Choose **Scoped access**, then **App folder** (the agent only gets its own folder), and name it `Podcast_automation`.
+3. On the **Permissions** tab, tick `files.metadata.read`, `files.content.read` and `files.content.write`, then click **Submit**.
+4. On the **Settings** tab, copy the **App key** and **App secret** into `.env` on this PC as `DROPBOX_APP_KEY=` and `DROPBOX_APP_SECRET=`.
+5. Connect it:
+   ```
+   python dropbox_setup.py            (opens a link: click Allow, copy the code)
+   python dropbox_setup.py THE_CODE   (saves the token in .env; it isn't shown)
+   python cloud_run.py --check        (should say "Dropbox connected")
+   ```
+
+### 2. Connect GitHub to Claude
+
+The agent copies the code from the private repo `marchji2415/c3-transcribe`. In Claude Code, run `/web-setup`, or go to https://claude.ai/connect-github and allow access to that repo.
+
+### 3. Set up the cloud environment
+
+At https://claude.ai/code, open the environment settings (the environment is called "Default"):
+
+- **Setup script:**
+  ```bash
+  apt-get update && apt-get install -y ffmpeg
+  pip install -r requirements.txt
+  ```
+- **Network access:** Limited (with package managers allowed), plus these allowed domains:
+  ```
+  api.deepgram.com
+  api.groq.com
+  api.dropboxapi.com
+  content.dropboxapi.com
+  ```
+  `api.anthropic.com` is already allowed.
+- **Keys:**
+  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN` in as **environment variables**.
+  - Make separate keys just for this agent, with a spending limit where the service offers one. Anything in an environment variable can be read inside the agent's workspace, so a separate key can be switched off without affecting anything else.
+  - *Later:* Deepgram and Groq could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
+
+### 4. Create the scheduled task
+
+Claude can create it from Claude Code. The plan is:
+- **Name:** C3 weekly transcription
+- **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
+- **Repo:** `marchji2415/c3-transcribe`
+- **Instructions:** run `python cloud_run.py`, then report what was done or what failed. Don't change code or commit.
+
+### 5. Test
+
+1. Put the 1-minute test clip in `Inbox/`.
+2. Press **Run now**.
+3. Check `Done/`.
+
+Then try a full service.
+
+## Things to know
+
+- **It's a preview feature.** Limits such as the maximum run time aren't published, so the first full-service test is what tells us it fits.
+- **It belongs to one person's Claude account.** If that person leaves, it stops. Set it up from a shared production account if possible.
+- **It can occasionally pause** to ask permission for an unusual action. The run's page on claude.ai shows this.
+- **Cost:** each run uses a little of the Team plan, plus about $0.55 per service in API costs. Deepgram's share comes from the free credit.
+- **Retries:** if a run is interrupted before it finishes, the recording stays in `Inbox/` and is picked up next time. That re-transcribes it, which costs about $0.25 more.
