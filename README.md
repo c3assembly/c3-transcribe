@@ -107,6 +107,7 @@ Tip: `python transcribe_groq.py "<audio>" --rebuild` re-creates the `.txt` and `
 ## More documentation
 
 - [docs/combining-models.md](docs/combining-models.md): why we use both models, how the merge and AI reviewer work, and how to tune them
+- [docs/status.md](docs/status.md): **where we are**, what's next and open questions
 - [docs/cloud-agent.md](docs/cloud-agent.md): **the chosen setup**. A Claude cloud agent picks up recordings from Dropbox each week (`cloud_run.py`), with no server
 - [docs/deploy.md](docs/deploy.md): alternative, **set up a server**, so staff upload on a web page and everything runs automatically
 - [docs/backend-plan.md](docs/backend-plan.md): how the server works, what's next (review page, AI trimming of the start and end)

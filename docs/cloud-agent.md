@@ -18,7 +18,7 @@ Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
 
 ## Dropbox folders
 
-All inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`. The agent can't see anything else in the church Dropbox.
+All inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`. The agent can't see anything else in the church Dropbox. On a team (business) account this folder is in the member's own folder, **C3 Assembly → Apps → PODCAST AUTOMATION TEST**, not in the shared team folders.
 
 | Folder | What's in it |
 |---|---|
