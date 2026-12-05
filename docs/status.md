@@ -45,6 +45,23 @@ The weekly transcription runs through Dropbox and has been tested on a full serv
 
    This keeps the cloud agent limited to its own folder and avoids moving 10–15 GB a week. The other options were giving the app Full Dropbox access (the token could then reach the whole church Dropbox) or exporting into `Inbox/` by hand every week.
 
+## Idea: finished episode with a standard intro (not built)
+
+Today the run delivers **text only** (transcripts and captions). Someone still cuts the episode, adds the intro and publishes it by hand. The same cloud run could also make the finished audio:
+
+```
+trim start/end  →  intro + service + outro joined  →  loudness levelled  →  captions shifted to match
+```
+
+- **How:** ffmpeg, which is already in the cloud setup. It's free and takes seconds.
+- **Captions:** shifted by the intro's length, so they line up with the final file.
+- **Intro and outro files:** kept in a new Dropbox `Assets/` folder, not in GitHub. The safety guard would allow reading from it but never changing it.
+- **Audio quality:** this needs the church PC to send **podcast-quality** audio. Today's speech-only file (mono, 64k) is fine for transcribing, not for publishing.
+- **Publishing stays manual** at first. The finished episode lands in `Done/`, the team listens and approves, then uploads it. Uploading straight to the podcast host could come later.
+- **Still to decide:**
+  - Is it the same intro every week, or does it change by series or speaker?
+  - Is the output audio only? A video version would have to be made on the church PC.
+
 ## Open questions
 
 - **Recordings:** Which folder do they land in, and what kind of files are they (board `.wav`, `.mp4`/`.mov` video, multitrack)?
