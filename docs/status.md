@@ -1,16 +1,12 @@
 # Where we are (paused 2026-12-05)
 
-**Speech-to-text change (2026-12-05):** Groq is dropped (we can't pay for it). The second engine now runs through **OpenRouter**. A new benchmark found Whisper through OpenRouter less accurate than on Groq, and **NVIDIA Nemotron 3.5** more accurate than anything else we've tested. So the pipeline is switching to **Deepgram + Nemotron**: same accuracy as before, about 40% fewer unsure spots, about 5¢ more per hour of audio. Numbers: [results.md](results.md).
-- **Before the next cloud run:** add `OPENROUTER_API_KEY` to the cloud environment's variables and `openrouter.ai` to its allowed domains (`api.groq.com` can go).
+**Speech-to-text change (2026-12-05):** Groq is dropped (we can't pay for it). The second engine now runs through **OpenRouter**. A new benchmark found Whisper through OpenRouter less accurate than on Groq, and **NVIDIA Nemotron 3.5** more accurate than anything else we've tested. So the pipeline now uses **Deepgram + Nemotron**: same accuracy as before, about 40% fewer unsure spots, about 5¢ more per hour of audio. Numbers: [results.md](results.md).
 
-**Earlier (2026-12-05):** the whole flow works in the cloud. A one-time cloud task found a WAV uploaded to a test folder, shrank it, transcribed it and saved the results to `Done/Midtown/<name>/`, in about 4 minutes and $0.22. That recording was a poor one to judge quality from, so we test again with a better file. Still to do:
-- **Retest** with a good recording: upload it to the test folder's `Midtown/`, then press Run now on the one-time task "C3 transcription (test, one-time)".
-- **Trim** cut nothing on both services tried, because the sound runs from start to end. Decide what should be cut, and don't upload a "trimmed" copy when nothing was cut.
-- **No weekly schedule yet.** It still needs discussing and testing.
-- For the real folder: a **view-only** link (the current one is public and can edit), then `--since` and `--folders Midtown,Hamilton,Etobicoke`.
+**The whole flow works in the cloud (2026-12-05).** A one-time cloud task found a WAV uploaded to a test folder, shrank it, transcribed it and saved the results to `Done/Midtown/<name>/`, in about 4 minutes and $0.22. Nothing needs installing at the church: the cloud run reads recordings straight from the shared folder (read only). What's left is in **Next** below.
 
+**Cost:** about $0.05 per service in cash right now (Nemotron), because Deepgram's $0.21 comes out of the $200 credit. That's about $0.26 per service once the credit runs out. The breakdown is on the team board.
 
-The weekly transcription runs through Dropbox and has been tested on a full service. What's left is the weekly cloud task and the script that gets recordings into Dropbox. Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https://miro.com/app/board/uXjVEGJ7JSY=/.
+Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https://miro.com/app/board/uXjVEGJ7JSY=/.
 
 ## Done
 
@@ -43,15 +39,18 @@ The weekly transcription runs through Dropbox and has been tested on a full serv
 
 ## Next (in order)
 
-1. **Check the quality without the review.** Skim `Done/2026-18-26-2ndService/...combined.nova-3+v3-turbo.txt`. The run flagged 79 unsure spots, where the engines disagreed.
-2. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
+1. **Add OpenRouter to the cloud environment.** In the cloud environment "Default", add `OPENROUTER_API_KEY` to the variables and `openrouter.ai` to the allowed domains (`api.groq.com` can go). Without it, the next cloud run fails at the Nemotron step.
+2. **Retest with a good recording.** The last test file was too poor to judge quality from. Upload a clean service to the test folder's `Midtown/`, then press **Run now** on the one-time task "C3 transcription (test, one-time)". Then skim the `.combined.nova-3+nemotron-3.5.txt` file and its unsure spots. This is the first test of Deepgram + Nemotron on our own audio.
+3. **Decide what trim should cut.** On both services tried, trim cut nothing because the sound runs from start to end (music, countdown, chatter). Agree on what the episode should start and end with (for example, the first spoken words or the start of the sermon). Also, don't upload a "trimmed" copy when nothing was cut.
+4. **Point it at the real folder.**
+   - Make a **view-only** link to the shared "2026" folder and put it in `SOURCE_LINK`. The current link is public and can edit.
+   - Pick a start date (`--since`) and confirm the campuses (`--folders Midtown,Hamilton,Etobicoke`).
+5. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `marchji2415/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** run `python cloud_run.py`, report what was done or failed, and don't change code or commit.
-3. **Test it in the cloud.** Move the MP3 from `Processed/` back to `Inbox/` and press **Run now**. Results go to `Done/2026-18-26-2ndService (2)/`.
-4. ~~Shrink script on the church PC~~ **Replaced (2026-12-05) by direct read:** the cloud run reads new recordings straight from the shared "2026" folder through its link (read only: list and download a copy), shrinks them in the cloud and writes results to its own folder. Nothing to install at the church. Needs `sharing.read` on the Dropbox app (done) and a `SOURCE_LINK` environment variable, ideally a **view-only** link (the current link is public and can edit).
 
 ## Idea: finished episode with a standard intro (not built)
 
@@ -64,16 +63,16 @@ trim start/end  →  intro + service + outro joined  →  loudness levelled  →
 - **How:** ffmpeg, which is already in the cloud setup. It's free and takes seconds.
 - **Captions:** shifted by the intro's length, so they line up with the final file.
 - **Intro and outro files:** kept in a new Dropbox `Assets/` folder, not in GitHub. The safety guard would allow reading from it but never changing it.
-- **Audio quality:** this needs the church PC to send **podcast-quality** audio. Today's speech-only file (mono, 64k) is fine for transcribing, not for publishing.
+- **Audio quality:** the episode would be made from the original recording in the shared folder, not from the speech-only copy (mono, 64k), which is fine for transcribing but not for publishing.
 - **Publishing stays manual** at first. The finished episode lands in `Done/`, the team listens and approves, then uploads it. Uploading straight to the podcast host could come later.
 - **Still to decide:**
   - Is it the same intro every week, or does it change by series or speaker?
-  - Is the output audio only? A video version would have to be made on the church PC.
+  - Is the output audio only? A video version would be a separate, bigger job.
 
 ## Open questions
 
-- **Recordings:** Which folder do they land in, and what kind of files are they (board `.wav`, `.mp4`/`.mov` video, multitrack)?
-- **Church PC:** Is it Windows, and does it have the Dropbox desktop app?
+- **Recordings:** What kind of files land in each campus folder (board `.wav`, `.mp4`/`.mov` video, multitrack)?
+- **Weekly time:** Is Sundays at 3 pm right, or should it run later, once every campus has uploaded?
 - **File naming:** The sample is called `2026-18-26-2ndService`, and there's no month 18. Agree on a pattern, for example `2026-11-29 2nd Service`.
 - **Glossary spellings:** names and places that need confirming (`glossary.txt`).
 - **Account:** whose Claude account owns the scheduled task. Ideally a shared production account, so it doesn't stop if someone leaves.
