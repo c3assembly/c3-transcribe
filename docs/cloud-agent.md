@@ -1,31 +1,47 @@
 # Running it with a Claude cloud agent (no server)
 
-A Claude Code **scheduled task** runs in Anthropic's cloud on our Claude Team plan. Each week it picks up new recordings from Dropbox, runs the whole pipeline (`process.py`: transcribe, merge, AI review) and puts the results back in Dropbox. There's no server to rent or look after.
+A Claude Code **scheduled task** runs in Anthropic's cloud on our Claude Team plan. A few times a day it looks for new recordings in the church's shared Dropbox folder, runs the pipeline (`process.py`: transcribe, merge, and the AI review if it's on) and puts the results in the app's own Dropbox folder. There's no server to rent or look after, and nobody has to copy files anywhere.
 
 ```
-Church PC                                   Claude cloud agent (weekly, or on demand)
-─────────                                   ─────────────────────────────────────────
-Shrink the recording to small audio   →     python cloud_run.py
-Save it in Dropbox:                         downloads each file in /Inbox
-Apps/PODCAST AUTOMATION TEST/Inbox/          runs process.py
-                                              uploads results to /Done/<name>/
-Results appear in .../Done/                    moves the recording to /Processed (or /Failed)
+Campuses upload as usual                    Claude cloud agent (scheduled, or Run now)
+────────────────────────                    ─────────────────────────────────────────
+Shared folder "2026"                        python cloud_run.py
+  Midtown / Hamilton / Etobicoke   ──read─►   finds recordings it hasn't done yet
+  (read only: never changed)                  downloads a copy, shrinks it to mono audio
+                                              transcribes and merges (process.py)
+App folder (ours)                  ◄─write─   results to /Done/<campus>/<name>/
+                                              a small note in /Processed so it's done once
 ```
 
-**Why the recording is shrunk first:** a 10–15 GB service video is too big to move to the cloud every week, and the cloud agent has limited disk space. Speech recognition only needs plain mono audio, which is about 10–50 MB per hour, with the same accuracy. Billing is by length, not size, so this costs nothing extra.
+**Read only, twice over:** the Dropbox app has "App folder" access, so Dropbox itself won't let it change anything outside its own folder. On top of that, the safety guard only allows listing and downloading through the shared link.
+
+**Why it's shrunk in the cloud:** each campus WAV is 0.2–1.8 GB. Speech recognition only needs plain mono audio (about 30 MB per hour) with the same accuracy, so the agent shrinks each copy before transcribing and deletes the big file straight away. Billing is by length, not size.
+
+**One at a time, at most 2 per run:** Groq's free tier allows about 2 hours of audio per hour (8 per day), so `--max 2` keeps each run inside it. Anything left waits for the next run.
 
 Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
 
+## Settings for the run
+
+| Setting | Where | Example |
+|---|---|---|
+| Shared folder link | `SOURCE_LINK` environment variable (never in GitHub) | a **view-only** link to the "2026" folder |
+| Only recordings uploaded from | `--since` in the task's instructions | `--since 2026-12-06` (so it doesn't redo all of 2026) |
+| Campus folders | `--folders` | `--folders Midtown,Hamilton,Etobicoke` (sub-folders like `Etobicoke/OCT` are skipped) |
+| Most per run | `--max` | `--max 2` |
+
+`python cloud_run.py --check` lists what's new without doing anything, and `--dry-run` also shows where results would go.
+
 ## Dropbox folders
 
-All inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`. The agent can't see anything else in the church Dropbox. On a team (business) account this folder is in the member's own folder, **C3 Assembly → Apps → PODCAST AUTOMATION TEST**, not in the shared team folders.
+Results go inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`. The agent can't see anything else in the church Dropbox. On a team (business) account this folder is in the member's own folder, **C3 Assembly → Apps → PODCAST AUTOMATION TEST**, not in the shared team folders.
 
 | Folder | What's in it |
 |---|---|
-| `Inbox/` | Recordings waiting to be processed |
-| `Done/<name>/` | Results. Start with `<name>.review.md` (the listening list); captions are the `.srt` files |
-| `Processed/` | Recordings that are finished |
-| `Failed/` | Recordings that failed, with a `.log` file saying why. Fix the cause and move the recording back to `Inbox/` to try again |
+| `Inbox/` | Optional: drop a recording here by hand and the next run picks it up |
+| `Done/<campus>/<name>/` | Results: `.combined.*.txt` transcript and `.srt` captions (and `<name>.review.md` when the AI review is on) |
+| `Processed/` | One small `<campus> - <file> [id].json` note per shared-folder recording that's done, so it isn't done twice. Hand-dropped Inbox recordings move here too |
+| `Failed/` | The same for recordings that failed, with a `.log` saying why. To try again, delete the `.json` note from `Failed/` (Inbox files: move back to `Inbox/`) |
 
 If a results folder with the same name already exists (for example two weeks both called `Sunday Service`), the new results go in `Done/Sunday Service (2)/`. Nothing is overwritten.
 
@@ -34,8 +50,9 @@ If a results folder with the same name already exists (for example two weeks bot
 The code only allows these actions, and it checks every request to Dropbox, so a bug or a confused agent can't get around them:
 
 - **Never deletes anything.** Deleting isn't one of the allowed actions.
-- **Only touches `Inbox/`, `Done/`, `Processed/` and `Failed/`.**
-- **Only reads recordings from `Inbox/`, and only adds results to `Done/` and `Failed/`.**
+- **The shared folder is read only:** the only actions that can name it are "list" and "download a copy".
+- **In its own folder, only touches `Inbox/`, `Done/`, `Processed/` and `Failed/`.**
+- **Only adds results to `Done/` and `Failed/`** (plus the small `.json` notes in `Processed/`).
 - **Only moves a recording from `Inbox/` to `Processed/` or `Failed/`.**
 - **Never overwrites a file.** If the name is taken, the new file gets a number.
 
@@ -47,7 +64,7 @@ To see what a run *would* do without changing anything: `python cloud_run.py --d
 
 1. Sign in to the church Dropbox account, then go to https://www.dropbox.com/developers/apps and click **Create app**.
 2. Choose **Scoped access**, then **App folder** (the agent only gets its own folder), and name it `PODCAST AUTOMATION TEST`.
-3. On the **Permissions** tab, tick `files.metadata.read`, `files.content.read` and `files.content.write`, then click **Submit**.
+3. On the **Permissions** tab, tick `files.metadata.read`, `files.content.read`, `files.content.write` and `sharing.read` (to read the shared folder), then click **Submit**.
 4. On the **Settings** tab, copy the **App key** and **App secret** into `.env` on this PC as `DROPBOX_APP_KEY=` and `DROPBOX_APP_SECRET=`.
 5. Connect it:
    ```
@@ -78,7 +95,7 @@ At https://claude.ai/code, open the environment settings (the environment is cal
   ```
   `api.anthropic.com` is already allowed.
 - **Keys:**
-  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` and `DROPBOX_REFRESH_TOKEN` in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
+  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` `DROPBOX_REFRESH_TOKEN` and `SOURCE_LINK` (the view-only shared-folder link) in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
   - Make separate keys just for this agent, with a spending limit where the service offers one. Anything in an environment variable can be read inside the agent's workspace, so a separate key can be switched off without affecting anything else.
   - *Later:* Deepgram and Groq could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
 
@@ -88,7 +105,7 @@ Claude can create it from Claude Code. The plan is:
 - **Name:** C3 weekly transcription
 - **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
 - **Repo:** `marchji2415/c3-transcribe`
-- **Instructions:** run `python cloud_run.py`, then report what was done or what failed. Don't change code or commit.
+- **Instructions:** run `python cloud_run.py --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`, then report what was done or what failed. Don't change code or commit.
 
 ### 5. Test
 

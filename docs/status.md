@@ -38,12 +38,7 @@ The weekly transcription runs through Dropbox and has been tested on a full serv
    - **Model:** Sonnet 5.5
    - **Instructions:** run `python cloud_run.py`, report what was done or failed, and don't change code or commit.
 3. **Test it in the cloud.** Move the MP3 from `Processed/` back to `Inbox/` and press **Run now**. Results go to `Done/2026-18-26-2ndService (2)/`.
-4. **Build the shrink script on the church PC** (the recommended way to get recordings in). It will:
-   - watch the folder where recordings land
-   - turn each new file into small mono audio with ffmpeg
-   - save it into `Apps/PODCAST AUTOMATION TEST/Inbox/`, which the Dropbox desktop app syncs up
-
-   This keeps the cloud agent limited to its own folder and avoids moving 10–15 GB a week. The other options were giving the app Full Dropbox access (the token could then reach the whole church Dropbox) or exporting into `Inbox/` by hand every week.
+4. ~~Shrink script on the church PC~~ **Replaced (2026-12-05) by direct read:** the cloud run reads new recordings straight from the shared "2026" folder through its link (read only: list and download a copy), shrinks them in the cloud and writes results to its own folder. Nothing to install at the church. Needs `sharing.read` on the Dropbox app (done) and a `SOURCE_LINK` environment variable, ideally a **view-only** link (the current link is public and can edit).
 
 ## Idea: finished episode with a standard intro (not built)
 

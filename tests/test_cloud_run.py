@@ -37,8 +37,10 @@ class Resp:
 class FakeDropbox:
     """An in-memory app folder. Paths are matched case-insensitively, like Dropbox."""
 
-    def __init__(self, files=None, folders=("/Inbox",)):
+    def __init__(self, files=None, folders=("/Inbox",), shared=None):
         self.files = {p.lower(): (p, data) for p, data in (files or {}).items()}
+        # The church's shared folder: {"/Midtown/a.wav": (data, uploaded, id)}. Must never change.
+        self.shared = dict(shared or {})
         self.folders = {f.lower() for f in folders}
         self.requests = []  # (endpoint, args) for everything except sign-in
 
@@ -53,6 +55,20 @@ class FakeDropbox:
         endpoint = url.split("/2/", 1)[1]
         args = json if json is not None else __import__("json").loads(headers["Dropbox-API-Arg"])
         self.requests.append((endpoint, args))
+        if endpoint == "files/list_folder" and "shared_link" in args:
+            folder = args["path"]
+            entries, subfolders = [], set()
+            for path, (d, uploaded, fid) in self.shared.items():
+                parent, name = path.rsplit("/", 1)
+                if parent == folder:
+                    entries.append({".tag": "file", "name": name, "id": fid, "size": len(d),
+                                    "server_modified": uploaded})
+                elif folder == "":
+                    subfolders.add(path.split("/")[1])
+            entries += [{".tag": "folder", "name": s} for s in sorted(subfolders)]
+            return Resp(body={"entries": entries, "has_more": False})
+        if endpoint == "sharing/get_shared_link_file":
+            return Resp(content=self.shared[args["path"]][0])
         if endpoint == "files/list_folder":
             folder = args["path"].lower()
             if folder not in self.folders:
@@ -117,9 +133,13 @@ class Base(unittest.TestCase):
             return Dropbox(dry_run=dry_run)
 
     def run_main(self, fake, *argv, process=None, has_anthropic=False):
+        keys = {"ANTHROPIC_API_KEY"} if has_anthropic else set()
+        if fake.shared:
+            keys.add("SOURCE_LINK")
         with mock.patch.object(cloud_run.requests, "post", fake.post), \
              mock.patch.object(cloud_run.subprocess, "run", process or fake_process()), \
-             mock.patch.object(cloud_run, "has_key", lambda name: has_anthropic), \
+             mock.patch.object(cloud_run, "shrink", lambda src, dest: dest.write_bytes(src.read_bytes())), \
+             mock.patch.object(cloud_run, "has_key", lambda name: name in keys), \
              mock.patch.object(sys, "argv", ["cloud_run.py", *argv]), \
              mock.patch("builtins.print"):
             try:
@@ -226,6 +246,85 @@ class FlowTests(Base):
         fake = FakeDropbox(files={"/Inbox/a.wav": b"x", "/Inbox/b.wav": b"y"})
         self.run_main(fake)
         self.assertFalse([e for e, _ in fake.requests if "delete" in e])
+
+
+
+def shared_files():
+    return {"/Midtown/Nov 29 2nd service.wav": (b"mid", "2026-12-06T15:00:00Z", "id:mid1"),
+            "/Midtown/old week.wav": (b"old", "2026-11-22T15:00:00Z", "id:old1"),
+            "/Midtown/notes.txt": (b"txt", "2026-12-06T15:00:00Z", "id:txt1"),
+            "/Etobicoke/ETO 1st.m4a": (b"eto", "2026-12-06T18:00:00Z", "id:eto1"),
+            "/Events/gala.wav": (b"gala", "2026-12-06T12:00:00Z", "id:gala1")}
+
+
+class SharedFolderTests(Base):
+    ARGS = ("--since", "2026-12-06", "--folders", "Midtown,Etobicoke")
+
+    def test_shared_folder_can_only_be_listed_and_downloaded(self):
+        dbx = self.connect(FakeDropbox())
+        link = {"url": "https://example.invalid/link"}
+        for endpoint, args in (("files/create_folder_v2", {"path": "/Midtown/x", "shared_link": link}),
+                               ("files/move_v2", {"from_path": "/Midtown/a.wav", "to_path": "/Midtown/b.wav",
+                                                  "shared_link": link}),
+                               ("files/get_metadata", {"path": "/Midtown/a.wav", "shared_link": link}),
+                               ("files/list_folder", {"path": "", "shared_link": link, "recursive": True}),
+                               ("files/list_folder", {"path": "/Midtown/../x", "shared_link": link})):
+            with self.assertRaises(Blocked, msg=endpoint):
+                dbx.call(endpoint, args)
+        with self.assertRaises(Blocked):
+            dbx.download_shared("link", "Midtown/../../x", Path("unused"))
+
+    def test_processed_only_takes_json_notes(self):
+        dbx = self.connect(FakeDropbox())
+        for dest in ("/Processed/a.wav", "/Processed/sub/a.json"):
+            with self.assertRaises(Blocked, msg=dest):
+                dbx.upload(Path(__file__), dest)
+
+    def test_new_recordings_are_processed_once_and_the_shared_folder_never_changes(self):
+        fake = FakeDropbox(shared=shared_files())
+        before = dict(fake.shared)
+        self.assertEqual(self.run_main(fake, *self.ARGS), 0)
+        self.assertEqual(fake.names("/Done"), [
+            "/Done/Etobicoke/ETO 1st/ETO 1st.srt", "/Done/Etobicoke/ETO 1st/ETO 1st.txt",
+            "/Done/Midtown/Nov 29 2nd service/Nov 29 2nd service.srt",
+            "/Done/Midtown/Nov 29 2nd service/Nov 29 2nd service.txt"])
+        self.assertEqual(fake.names("/Processed"), ["/Processed/Etobicoke - ETO 1st.m4a [eto1].json",
+                                                    "/Processed/Midtown - Nov 29 2nd service.wav [mid1].json"])
+        note = json.loads(fake.files["/processed/midtown - nov 29 2nd service.wav [mid1].json"][1])
+        self.assertEqual(note["results"], "/Done/Midtown/Nov 29 2nd service")
+        self.assertEqual(fake.shared, before)
+        shared_requests = [e for e, a in fake.requests if "shared_link" in a or e.startswith("sharing/")]
+        self.assertEqual(set(shared_requests), {"files/list_folder", "sharing/get_shared_link_file"})
+
+        calls = []
+        self.assertEqual(self.run_main(fake, *self.ARGS, process=lambda *a, **k: calls.append(a)), 0)
+        self.assertEqual(calls, [])  # second run: nothing new
+        self.assertEqual(fake.shared, before)
+
+    def test_at_most_max_per_run_rest_waits(self):
+        fake = FakeDropbox(shared=shared_files())
+        self.assertEqual(self.run_main(fake, *self.ARGS, "--max", "1"), 0)
+        self.assertEqual(len(fake.names("/Processed")), 1)
+        self.assertIn("[mid1]", fake.names("/Processed")[0])  # oldest upload first
+        self.assertEqual(self.run_main(fake, *self.ARGS, "--max", "1"), 0)
+        self.assertEqual(len(fake.names("/Processed")), 2)
+
+    def test_failure_is_noted_in_failed_and_not_retried(self):
+        fake = FakeDropbox(shared={"/Midtown/bad.wav": (b"x", "2026-12-06T15:00:00Z", "id:bad1")})
+        self.assertEqual(self.run_main(fake, process=fake_process(fail=True)), 1)
+        self.assertEqual(fake.names("/Failed"), ["/Failed/Midtown - bad.wav [bad1].json",
+                                                 "/Failed/Midtown - bad.wav [bad1].log"])
+        calls = []
+        self.assertEqual(self.run_main(fake, process=lambda *a, **k: calls.append(a)), 0)
+        self.assertEqual(calls, [])
+
+    def test_dry_run_with_shared_folder_changes_nothing(self):
+        fake = FakeDropbox(shared=shared_files(), folders=("/Inbox", "/Processed", "/Failed"))
+        before = dict(fake.files)
+        calls = []
+        self.assertEqual(self.run_main(fake, *self.ARGS, "--dry-run", process=lambda *a, **k: calls.append(a)), 0)
+        self.assertEqual((fake.files, calls), (before, []))
+        self.assertFalse([e for e, _ in fake.requests if e not in cloud_run.READ_ENDPOINTS])
 
 
 if __name__ == "__main__":

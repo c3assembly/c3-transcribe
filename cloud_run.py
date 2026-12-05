@@ -1,36 +1,48 @@
-"""Process every new recording in the Dropbox Inbox. This is what the Claude cloud agent runs.
+"""Process new recordings from Dropbox. This is what the Claude cloud agent runs.
 
 Usage:
-    python cloud_run.py              process everything in /Inbox
-    python cloud_run.py --check      only check the Dropbox connection and list the Inbox
-    python cloud_run.py --dry-run    show what would happen (names, folders) without changing anything
+    python cloud_run.py                  process new recordings (at most --max per run)
+    python cloud_run.py --check          only check the connections and list what's new
+    python cloud_run.py --dry-run        show what would happen without changing anything
+    python cloud_run.py --since 2026-12-06 --folders Midtown,Hamilton,Etobicoke --max 2
 
-Dropbox layout (inside the app's own folder, Dropbox/Apps/<app name>/):
-    /Inbox/<file>          recordings waiting (put small audio here, not 15 GB video)
-    /Done/<stem>/          results: <stem>.review.md, captions (.srt) and transcripts (.txt).
-                           If that folder already exists (same name as an earlier week), the
-                           results go to "/Done/<stem> (2)/" and so on. Nothing is overwritten.
-    /Processed/<file>      the recording, moved here once it's done
-    /Failed/<file>         the recording, moved here if it failed; <file>.log says why.
-                           To try again, move it back to /Inbox.
+Where recordings come from:
+  1. The church's shared folder, read straight from its shared link (SOURCE_LINK). READ ONLY:
+     the run only lists and downloads there, never changes anything. It looks at audio files
+     directly inside each campus folder (--folders; default: every folder in the link), uploaded
+     on or after --since. Each one is processed once, then remembered (see /Processed below).
+  2. The app's own /Inbox, for anything dropped in by hand.
+
+Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/):
+    /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt); <name>.review.md if
+                            the AI review is on. If that folder already exists, the results go
+                            to "<name> (2)/" and so on. Nothing is overwritten.
+    /Processed/             recordings from /Inbox once done, plus one small "<campus> - <file>
+                            [id].json" note per shared-folder recording, so it isn't done twice.
+    /Failed/                the same when it failed, with a .log saying why. To try a shared-folder
+                            recording again, delete its .json note from /Failed.
 
 Safety guard (the Dropbox class enforces it on every request, so a bug can't get around it):
     - never deletes: only list, read, download, upload, create folder and move are allowed
-    - only touches /Inbox, /Done, /Processed and /Failed
-    - downloads only from /Inbox; uploads only into /Done and /Failed
+    - the shared folder: only listing and downloading (no write action can take a shared link)
+    - in the app folder, only touches /Inbox, /Done, /Processed and /Failed
+    - downloads only from /Inbox; uploads only into /Done and /Failed (plus .json notes in /Processed)
     - moves only a file from /Inbox to /Processed or /Failed
     - uploads never overwrite: an existing file is kept and the new one is renamed
 
 Needs DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN (see dropbox_setup.py),
-plus DEEPGRAM_API_KEY and GROQ_API_KEY. The AI review only runs if ANTHROPIC_API_KEY is set.
+plus DEEPGRAM_API_KEY and GROQ_API_KEY. SOURCE_LINK is optional (without it only /Inbox is read).
+The AI review only runs if ANTHROPIC_API_KEY is set.
 Exit code 0 = everything worked (or nothing to do), 1 = something failed.
 """
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
@@ -41,12 +53,15 @@ API = "https://api.dropboxapi.com/2"
 CONTENT = "https://content.dropboxapi.com/2"
 AUDIO = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".webm", ".mp4", ".mov", ".mkv"}
 PROCESS_TIMEOUT = 90 * 60
+SHRINK_TIMEOUT = 30 * 60
+NOTE_ID = re.compile(r"\[([A-Za-z0-9_-]+)\]\.json$")
 
 # --- Safety guard -------------------------------------------------------------------------------
 
 FOLDERS = ("/inbox", "/done", "/processed", "/failed")
 READ_ENDPOINTS = {"files/list_folder", "files/list_folder/continue", "files/get_metadata"}
 WRITE_ENDPOINTS = {"files/create_folder_v2", "files/move_v2"}  # upload/download use their own methods
+SHARED_LINK_ENDPOINTS = {"files/list_folder"}  # the only request that may name the shared folder
 
 
 class Blocked(RuntimeError):
@@ -73,6 +88,20 @@ def check_move(src: str, dest: str) -> None:
         raise Blocked(f"Can only move into /Processed or /Failed, not {dest!r}")
 
 
+def check_upload(path: str) -> None:
+    if _top(path) == "/processed":
+        if len(path.split("/")) != 3 or not path.endswith(".json"):
+            raise Blocked(f"Only .json notes may be added to /Processed, not {path!r}")
+        return
+    check_path(path, ("/done", "/failed"))
+
+
+def check_shared_path(path: str) -> None:
+    """A path inside the shared folder ('' is its top, '/Midtown/a.wav' a file in it)."""
+    if path and (not path.startswith("/") or "\\" in path or "/../" in path + "/" or "/./" in path + "/"):
+        raise Blocked(f"Not a clean shared-folder path: {path!r}")
+
+
 # --- Dropbox client -----------------------------------------------------------------------------
 
 class Dropbox:
@@ -89,12 +118,16 @@ class Dropbox:
     def call(self, endpoint: str, args: dict) -> dict:
         if endpoint not in READ_ENDPOINTS | WRITE_ENDPOINTS:
             raise Blocked(f"Dropbox action {endpoint!r} isn't allowed")
-        if endpoint == "files/move_v2":
+        if args.get("recursive"):
+            raise Blocked("Recursive listing isn't needed")
+        if "shared_link" in args:
+            if endpoint not in SHARED_LINK_ENDPOINTS:
+                raise Blocked(f"{endpoint!r} can't be used on the shared folder (it's read only)")
+            check_shared_path(args.get("path", ""))
+        elif endpoint == "files/move_v2":
             check_move(args["from_path"], args["to_path"])
         elif "path" in args:
             check_path(args["path"])
-            if args.get("recursive"):
-                raise Blocked("Recursive listing isn't needed")
         if self.dry_run and endpoint in WRITE_ENDPOINTS:
             print(f"    [dry run] would {endpoint.split('/')[1]}: {args}")
             return {}
@@ -112,33 +145,51 @@ class Dropbox:
                 return False
             raise
 
+    def _list(self, args: dict) -> list[dict]:
+        page = self.call("files/list_folder", args)
+        entries = page["entries"]
+        while page["has_more"]:
+            page = self.call("files/list_folder/continue", {"cursor": page["cursor"]})
+            entries += page["entries"]
+        return entries
+
     def list_files(self, folder: str) -> list[dict]:
         try:
-            page = self.call("files/list_folder", {"path": folder})
+            entries = self._list({"path": folder})
         except RuntimeError as e:
             if "not_found" in str(e):
                 self.call("files/create_folder_v2", {"path": folder})
                 return []
             raise
-        entries = page["entries"]
-        while page["has_more"]:
-            page = self.call("files/list_folder/continue", {"cursor": page["cursor"]})
-            entries += page["entries"]
         return [e for e in entries if e[".tag"] == "file"]
 
-    def download(self, path: str, dest: Path) -> None:
-        check_path(path, ("/inbox",))
-        # json.dumps escapes non-ASCII, which the Dropbox-API-Arg header requires.
-        headers = {**self.auth, "Dropbox-API-Arg": json.dumps({"path": path})}
-        with requests.post(f"{CONTENT}/files/download", headers=headers, stream=True, timeout=600) as r:
+    def list_shared(self, link: str, path: str = "") -> list[dict]:
+        """List one folder of the shared folder (read only)."""
+        return self._list({"path": path, "shared_link": {"url": link}})
+
+    def _stream_to(self, url: str, headers: dict, dest: Path, what: str) -> None:
+        with requests.post(url, headers=headers, stream=True, timeout=600) as r:
             if r.status_code != 200:
-                raise RuntimeError(f"Download of {path} failed ({r.status_code}): {r.text[:300]}")
+                raise RuntimeError(f"Download of {what} failed ({r.status_code}): {r.text[:300]}")
             with open(dest, "wb") as f:
                 for chunk in r.iter_content(1 << 20):
                     f.write(chunk)
 
+    def download(self, path: str, dest: Path) -> None:
+        check_path(path, ("/inbox",))
+        # json.dumps escapes non-ASCII, which the Dropbox-API-Arg header requires.
+        self._stream_to(f"{CONTENT}/files/download",
+                        {**self.auth, "Dropbox-API-Arg": json.dumps({"path": path})}, dest, path)
+
+    def download_shared(self, link: str, path: str, dest: Path) -> None:
+        """Download a copy of one file from the shared folder. Read only: nothing changes there."""
+        check_shared_path(path)
+        self._stream_to(f"{CONTENT}/sharing/get_shared_link_file",
+                        {**self.auth, "Dropbox-API-Arg": json.dumps({"url": link, "path": path})},
+                        dest, f"shared folder {path}")
+
     def upload(self, local: Path, path: str) -> None:
-        check_path(path, ("/done", "/failed"))
+        check_upload(path)
         if self.dry_run:
             print(f"    [dry run] would upload {path}")
             return
@@ -153,15 +204,51 @@ class Dropbox:
     def move(self, src: str, dest: str) -> None:
         self.call("files/move_v2", {"from_path": src, "to_path": dest, "autorename": True})
 
-    def results_folder(self, stem: str) -> str:
+    def results_folder(self, stem: str, campus: str = "") -> str:
         """A /Done folder no earlier week (or other file in this run) is using."""
         stem = stem.strip().rstrip(".") or "recording"
+        base = f"/Done/{campus}/{stem}" if campus else f"/Done/{stem}"
         for n in range(1, 1000):
-            path = f"/Done/{stem}" + ("" if n == 1 else f" ({n})")
+            path = base + ("" if n == 1 else f" ({n})")
             if path.lower() not in self.claimed and not self.exists(path):
                 self.claimed.add(path.lower())
                 return path
         raise RuntimeError(f"Too many results folders named {stem!r}")
+
+    def done_ids(self) -> set[str]:
+        """Shared-folder recordings already handled (their notes in /Processed and /Failed)."""
+        ids = set()
+        for folder in ("/Processed", "/Failed"):
+            for e in self.list_files(folder):
+                m = NOTE_ID.search(e["name"])
+                if m:
+                    ids.add(m.group(1))
+        return ids
+
+
+# --- Finding new recordings in the shared folder ---------------------------------------------
+
+def find_shared(dbx: Dropbox, link: str, folders: list[str], since: str) -> list[dict]:
+    """Audio files directly inside the chosen campus folders, uploaded on/after `since`, oldest first."""
+    wanted = {f.lower() for f in folders}
+    found = []
+    for top in dbx.list_shared(link):
+        if top[".tag"] != "folder" or (wanted and top["name"].lower() not in wanted):
+            continue
+        for e in dbx.list_shared(link, f"/{top['name']}"):
+            if e[".tag"] != "file" or Path(e["name"]).suffix.lower() not in AUDIO:
+                continue
+            if since and e.get("server_modified", "")[:10] < since:
+                continue
+            found.append({"campus": top["name"], "name": e["name"], "path": f"/{top['name']}/{e['name']}",
+                          "id": e["id"].removeprefix("id:"), "size": e.get("size", 0),
+                          "uploaded": e.get("server_modified", "")})
+    return sorted(found, key=lambda i: i["uploaded"])
+
+
+def note_name(item: dict) -> str:
+    safe = re.sub(r'[\\/:*?"<>|]', "_", f"{item['campus']} - {item['name']}")
+    return f"{safe} [{item['id']}].json"
 
 
 # --- Processing ---------------------------------------------------------------------------------
@@ -174,43 +261,92 @@ def has_key(name: str) -> bool:
         return False
 
 
-def process_one(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[bool, str]:
-    name = entry["name"]
-    audio = work / name
-    out = work / "output"
-    print(f"\n=== {name} ({entry['size'] / 1e6:.0f} MB) ===", flush=True)
-    dbx.download(entry["path_lower"], audio)
+def shrink(src: Path, dest: Path) -> None:
+    """Small mono speech audio (about 30 MB per hour). Same accuracy, much less to upload."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:a:0",
+                    "-ac", "1", "-ar", "16000", "-b:a", "64k", str(dest)],
+                   check=True, capture_output=True, timeout=SHRINK_TIMEOUT)
 
+
+def run_process(audio: Path, work: Path, review: bool) -> tuple[bool, str, Path]:
+    out = work / "output"
     cmd = [sys.executable, str(SCRIPT_DIR / "process.py"), str(audio), "--out", str(out)]
     r = subprocess.run(cmd + ([] if review else ["--no-review"]),
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=PROCESS_TIMEOUT)
     log = (r.stdout + r.stderr).strip()
     print(log, flush=True)
+    return r.returncode == 0, log, out
 
-    if r.returncode != 0:
+
+def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool) -> str:
+    # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
+    results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
+    for f in results:
+        dbx.upload(f, f"{folder}/{f.name}")
+    reviewed = any(f.name.endswith(".review.md") for f in results)
+    note = "" if reviewed else " (AI review skipped, see log)" if review else " (AI review off: no ANTHROPIC_API_KEY)"
+    return f"{len(results)} files in {folder}/" + note
+
+
+def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[bool, str]:
+    name = entry["name"]
+    audio = work / name
+    print(f"\n=== Inbox: {name} ({entry['size'] / 1e6:.0f} MB) ===", flush=True)
+    dbx.download(entry["path_lower"], audio)
+    ok, log, out = run_process(audio, work, review)
+    if not ok:
         log_file = work / f"{name}.log"
         log_file.write_text(log, encoding="utf-8")
         dbx.upload(log_file, f"/Failed/{name}.log")
         dbx.move(entry["path_display"], f"/Failed/{name}")
         return False, log.splitlines()[-1] if log else "process.py failed"
-
-    # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
-    folder = dbx.results_folder(audio.stem)
-    results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
-    for f in results:
-        dbx.upload(f, f"{folder}/{f.name}")
+    msg = upload_results(dbx, audio, out, dbx.results_folder(audio.stem), review)
     dbx.move(entry["path_display"], f"/Processed/{name}")
-    reviewed = any(f.name.endswith(".review.md") for f in results)
-    note = "" if reviewed else " (AI review skipped, see log)" if review else " (AI review off: no ANTHROPIC_API_KEY)"
-    return True, f"{len(results)} files in {folder}/" + note
+    return True, msg
+
+
+def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool) -> tuple[bool, str]:
+    print(f"\n=== {item['path']} ({item['size'] / 1e6:.0f} MB) ===", flush=True)
+    original = work / "download" / f"original{Path(item['name']).suffix.lower()}"
+    original.parent.mkdir()
+    dbx.download_shared(link, item["path"], original)
+    audio = work / f"{Path(item['name']).stem}.mp3"
+    shrink(original, audio)
+    original.unlink()  # free the disk before transcribing
+    print(f"Shrunk to {audio.stat().st_size / 1e6:.0f} MB", flush=True)
+
+    ok, log, out = run_process(audio, work, review)
+    note = {"source": item["path"], "id": item["id"], "size": item["size"], "uploaded": item["uploaded"],
+            "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "ok": ok}
+    note_file = work / "note.json"
+    if not ok:
+        log_file = work / "run.log"
+        log_file.write_text(log, encoding="utf-8")
+        dbx.upload(log_file, f"/Failed/{note_name(item)[:-5]}.log")
+        note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
+        dbx.upload(note_file, f"/Failed/{note_name(item)}")
+        return False, log.splitlines()[-1] if log else "process.py failed"
+    folder = dbx.results_folder(audio.stem, item["campus"])
+    msg = upload_results(dbx, audio, out, folder, review)
+    note["results"] = folder
+    note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
+    dbx.upload(note_file, f"/Processed/{note_name(item)}")
+    return True, msg
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--check", action="store_true", help="only test the Dropbox connection and list the Inbox")
+    p.add_argument("--check", action="store_true", help="only test the connections and list what's new")
     p.add_argument("--dry-run", action="store_true", help="show the plan without changing anything in Dropbox")
+    p.add_argument("--since", default="", help="shared folder: only files uploaded on/after this date (YYYY-MM-DD)")
+    p.add_argument("--folders", default="", help="shared folder: comma-separated campus folders (default: all)")
+    p.add_argument("--max", type=int, default=2, help="most recordings per run (Groq free tier: about 2 per hour)")
     args = p.parse_args()
+    if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+        sys.exit("--since must look like 2026-12-06")
+    folders = [f.strip() for f in args.folders.split(",") if f.strip()]
+    limit = max(args.max, 0)
 
     dbx = Dropbox(dry_run=args.dry_run)
     files = dbx.list_files("/Inbox")
@@ -219,31 +355,59 @@ def main():
     print(f"Dropbox connected. Inbox: {len(inbox)} recording(s)" + (f", ignoring {skipped}" if skipped else ""))
     for e in inbox:
         print(f"  - {e['name']} ({e['size'] / 1e6:.0f} MB)")
-    if args.check or not inbox:
+
+    link, new = None, []
+    if has_key("SOURCE_LINK"):
+        link = load_key("SOURCE_LINK")
+        found = find_shared(dbx, link, folders, args.since)
+        done = dbx.done_ids()
+        new = [i for i in found if i["id"] not in done]
+        print(f"Shared folder ({', '.join(folders) or 'all folders'}"
+              f"{', since ' + args.since if args.since else ''}): "
+              f"{len(found)} recording(s), {len(new)} not done yet")
+        for i in new:
+            print(f"  - {i['path']} ({i['size'] / 1e6:.0f} MB, uploaded {i['uploaded'][:10]})")
+    else:
+        print("No SOURCE_LINK set: only the Inbox is checked.")
+
+    queue = [("inbox", e) for e in inbox] + [("shared", i) for i in new]
+    todo, waiting = queue[:limit], queue[limit:]
+    if waiting:
+        print(f"This run does {len(todo)}; {len(waiting)} more wait for the next run (--max {args.max}).")
+    if args.check or not todo:
         return
 
     if args.dry_run:
         print("\nDry run: nothing is downloaded, processed or changed.")
-        for e in inbox:
-            name = e["name"]
-            print(f"  {name}\n    results  -> {dbx.results_folder(Path(name).stem)}/\n"
-                  f"    recording -> /Processed/{name}")
+        for kind, e in todo:
+            if kind == "inbox":
+                print(f"  {e['name']}\n    results  -> {dbx.results_folder(Path(e['name']).stem)}/\n"
+                      f"    recording -> /Processed/{e['name']}")
+            else:
+                print(f"  {e['path']}\n    results -> {dbx.results_folder(Path(e['name']).stem, e['campus'])}/\n"
+                      f"    note    -> /Processed/{note_name(e)}")
         return
 
     review = has_key("ANTHROPIC_API_KEY")
     print("AI review: " + ("on" if review else "off (no ANTHROPIC_API_KEY), transcripts and captions only"))
     summary = []
-    for entry in inbox:
+    for kind, entry in todo:
+        label = entry["name"] if kind == "inbox" else entry["path"]
         with tempfile.TemporaryDirectory(prefix="c3-") as tmp:  # one file at a time keeps disk use small
             try:
-                ok, msg = process_one(dbx, entry, Path(tmp), review)
-            except Exception as e:  # keep going with the other recordings; this one stays in /Inbox
+                if kind == "inbox":
+                    ok, msg = process_inbox(dbx, entry, Path(tmp), review)
+                else:
+                    ok, msg = process_shared(dbx, link, entry, Path(tmp), review)
+            except Exception as e:  # keep going with the others; this one is tried again next run
                 ok, msg = False, f"{type(e).__name__}: {e}"
-            summary.append((entry["name"], ok, msg))
+            summary.append((label, ok, msg))
 
     print("\n=== Summary ===")
-    for name, ok, msg in summary:
-        print(f"{'DONE  ' if ok else 'FAILED'} {name}: {msg}")
+    for label, ok, msg in summary:
+        print(f"{'DONE  ' if ok else 'FAILED'} {label}: {msg}")
+    if waiting:
+        print(f"{len(waiting)} recording(s) left for the next run.")
     if not all(ok for _, ok, _ in summary):
         sys.exit(1)
 
