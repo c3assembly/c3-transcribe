@@ -14,8 +14,10 @@ Where recordings come from:
   2. The app's own /Inbox, for anything dropped in by hand.
 
 Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/):
-    /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt); <name>.review.md if
-                            the AI review is on. If that folder already exists, the results go
+    /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt), the trimmed audio
+                            (<name>.trimmed.mp3, dead air cut from start and end) with matching
+                            captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut;
+                            <name>.review.md if the AI review is on. If that folder already exists, the results go
                             to "<name> (2)/" and so on. Nothing is overwritten.
     /Processed/             recordings from /Inbox once done, plus one small "<campus> - <file>
                             [id].json" note per shared-folder recording, so it isn't done twice.
@@ -47,6 +49,7 @@ from pathlib import Path
 
 import requests
 
+import trim
 from common import SCRIPT_DIR, load_key, recording_dir
 
 API = "https://api.dropboxapi.com/2"
@@ -54,6 +57,7 @@ CONTENT = "https://content.dropboxapi.com/2"
 AUDIO = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".webm", ".mp4", ".mov", ".mkv"}
 PROCESS_TIMEOUT = 90 * 60
 SHRINK_TIMEOUT = 30 * 60
+MAX_UPLOAD = 145_000_000  # single-request Dropbox uploads stop at 150 MB
 NOTE_ID = re.compile(r"\[([A-Za-z0-9_-]+)\]\.json$")
 
 # --- Safety guard -------------------------------------------------------------------------------
@@ -279,14 +283,28 @@ def run_process(audio: Path, work: Path, review: bool) -> tuple[bool, str, Path]
     return r.returncode == 0, log, out
 
 
+def make_trim(audio: Path, out: Path, source: Path) -> str:
+    """Trimmed audio + shifted captions. A problem here never fails the transcript."""
+    try:
+        trim.run(audio, out, source)
+        return ""
+    except (SystemExit, Exception) as e:
+        print(f"Trim skipped: {e}", flush=True)
+        return " (trim skipped, see log)"
+
+
 def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool) -> str:
     # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
     results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
+    too_big = [f.name for f in results if f.stat().st_size > MAX_UPLOAD]
     for f in results:
-        dbx.upload(f, f"{folder}/{f.name}")
+        if f.name not in too_big:
+            dbx.upload(f, f"{folder}/{f.name}")
     reviewed = any(f.name.endswith(".review.md") for f in results)
     note = "" if reviewed else " (AI review skipped, see log)" if review else " (AI review off: no ANTHROPIC_API_KEY)"
-    return f"{len(results)} files in {folder}/" + note
+    if too_big:
+        note += f" (too big to upload: {', '.join(too_big)})"
+    return f"{len(results) - len(too_big)} files in {folder}/" + note
 
 
 def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[bool, str]:
@@ -301,7 +319,8 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[
         dbx.upload(log_file, f"/Failed/{name}.log")
         dbx.move(entry["path_display"], f"/Failed/{name}")
         return False, log.splitlines()[-1] if log else "process.py failed"
-    msg = upload_results(dbx, audio, out, dbx.results_folder(audio.stem), review)
+    trimmed = make_trim(audio, out, audio)
+    msg = upload_results(dbx, audio, out, dbx.results_folder(audio.stem), review) + trimmed
     dbx.move(entry["path_display"], f"/Processed/{name}")
     return True, msg
 
@@ -312,8 +331,7 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
     original.parent.mkdir()
     dbx.download_shared(link, item["path"], original)
     audio = work / f"{Path(item['name']).stem}.mp3"
-    shrink(original, audio)
-    original.unlink()  # free the disk before transcribing
+    shrink(original, audio)  # the original is kept until the end: the trimmed episode is cut from it
     print(f"Shrunk to {audio.stat().st_size / 1e6:.0f} MB", flush=True)
 
     ok, log, out = run_process(audio, work, review)
@@ -327,8 +345,9 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
         note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
         dbx.upload(note_file, f"/Failed/{note_name(item)}")
         return False, log.splitlines()[-1] if log else "process.py failed"
+    trimmed = make_trim(audio, out, original)
     folder = dbx.results_folder(audio.stem, item["campus"])
-    msg = upload_results(dbx, audio, out, folder, review)
+    msg = upload_results(dbx, audio, out, folder, review) + trimmed
     note["results"] = folder
     note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
     dbx.upload(note_file, f"/Processed/{note_name(item)}")

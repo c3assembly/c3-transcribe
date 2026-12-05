@@ -139,6 +139,7 @@ class Base(unittest.TestCase):
         with mock.patch.object(cloud_run.requests, "post", fake.post), \
              mock.patch.object(cloud_run.subprocess, "run", process or fake_process()), \
              mock.patch.object(cloud_run, "shrink", lambda src, dest: dest.write_bytes(src.read_bytes())), \
+             mock.patch.object(cloud_run, "make_trim", lambda *a: ""), \
              mock.patch.object(cloud_run, "has_key", lambda name: name in keys), \
              mock.patch.object(sys, "argv", ["cloud_run.py", *argv]), \
              mock.patch("builtins.print"):

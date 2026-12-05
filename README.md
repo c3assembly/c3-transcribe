@@ -88,6 +88,8 @@ This writes `<recording>.comparison.md` with cost, speed and timestamp agreement
 | Script | What it does | Costs money? |
 |---|---|---|
 | `process.py` | **Runs everything:** both transcriptions, merge, AI review. Skips steps already done | Yes, about $0.55 per service |
+| `trim.py` | Cuts the dead air at the start and end (from the transcript's word times) into `<name>.trimmed.mp3`, with captions shifted to match. Songs with lyrics are kept | No |
+| `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims and saves results to the app folder | Same as `process.py` |
 | `merge.py` | Combines the Deepgram and Turbo transcripts and lists the unsure spots | No |
 | `review.py` | Claude checks the unsure spots, fixes the ones it's sure of, and writes the listening list. `--dry-run` shows the cost first | Yes, about $0.30 per service |
 | `transcribe_groq.py` | Transcribes with Groq Whisper. Long audio is cut into 5-minute pieces automatically, so there's no file-size limit to worry about | Yes, a few cents |
