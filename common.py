@@ -21,6 +21,10 @@ PRICES_PER_HOUR = {
     ("deepgram", "nova-3+keyterm"): (0.0043 + 0.0013) * 60,
     ("groq", "whisper-large-v3"): 0.111,
     ("groq", "whisper-large-v3-turbo"): 0.04,
+    # OpenRouter: fallback estimate only (it reports the real charge per request); Groq's rate, the dearest provider
+    ("openrouter", "whisper-large-v3"): 0.111,
+    ("openrouter", "whisper-large-v3-turbo"): 0.04,
+    ("openrouter", "nvidia/nemotron-3.5-transcribe"): 0.06,
 }
 
 

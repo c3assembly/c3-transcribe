@@ -17,7 +17,7 @@ App folder (ours)                  ◄─write─   results to /Done/<campus>/<n
 
 **Why it's shrunk in the cloud:** each campus WAV is 0.2–1.8 GB. Speech recognition only needs plain mono audio (about 30 MB per hour) with the same accuracy, so the agent shrinks each copy before transcribing and deletes the big file straight away. Billing is by length, not size.
 
-**One at a time, at most 2 per run:** Groq's free tier allows about 2 hours of audio per hour (8 per day), so `--max 2` keeps each run inside it. Anything left waits for the next run.
+**One at a time, at most 2 per run:** `--max 2` keeps each run short. OpenRouter has no free-tier hourly cap like Groq did, so this can be raised. Anything left waits for the next run.
 
 Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
 
@@ -84,20 +84,21 @@ At https://claude.ai/code, open the environment settings (the environment is cal
 - **Setup script:**
   ```bash
   apt-get update && apt-get install -y ffmpeg
-  pip install -r requirements.txt
+  pip install "requests>=2.31" "jiwer>=4.0" "whisper-normalizer>=1.0" "anthropic>=2.17"
   ```
+  The setup script runs before the repo is in place, so it can't use `requirements.txt`. List the packages instead.
 - **Network access:** Limited (with package managers allowed), plus these allowed domains:
   ```
   api.deepgram.com
-  api.groq.com
+  openrouter.ai
   api.dropboxapi.com
   content.dropboxapi.com
   ```
   `api.anthropic.com` is already allowed.
 - **Keys:**
-  - Put `DEEPGRAM_API_KEY`, `GROQ_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` `DROPBOX_REFRESH_TOKEN` and `SOURCE_LINK` (the view-only shared-folder link) in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
+  - Put `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` `DROPBOX_REFRESH_TOKEN` and `SOURCE_LINK` (the view-only shared-folder link) in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
   - Make separate keys just for this agent, with a spending limit where the service offers one. Anything in an environment variable can be read inside the agent's workspace, so a separate key can be switched off without affecting anything else.
-  - *Later:* Deepgram and Groq could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
+  - *Later:* Deepgram and OpenRouter could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
 
 ### 4. Create the scheduled task
 

@@ -8,7 +8,7 @@ This puts the upload page online. Staff log in, drop a recording, and about 2 mi
 
 - **A VPS** running **Ubuntu 24.04** (22.04 also works) with at least 2 vCPU, 4 GB RAM and 80 GB disk. Any mainstream provider works: Hetzner, DigitalOcean, Linode, Vultr and so on. When you create it, add your SSH key or note the root password.
 - **A web address** for it, such as `transcribe.yourchurch.org`. You need access to the church's DNS settings, wherever the domain is managed.
-- **API keys:** Deepgram and Groq (copy them from your `.env`), plus an **Anthropic API key** for the AI reviewer. Create that key at https://platform.claude.com/settings/keys. A server can't use the browser sign-in (`ant auth login`), so it needs a key.
+- **API keys:** Deepgram and OpenRouter (copy them from your `.env`), plus an **Anthropic API key** for the AI reviewer. Create that key at https://platform.claude.com/settings/keys. A server can't use the browser sign-in (`ant auth login`), so it needs a key.
 
 ## Step 1: point the web address at the server
 
@@ -58,7 +58,7 @@ The script:
 nano /opt/c3-transcribe/.env
 ```
 
-Fill in `DEEPGRAM_API_KEY`, `GROQ_API_KEY` and `ANTHROPIC_API_KEY`, then save with Ctrl+O, Enter and Ctrl+X. Then restart:
+Fill in `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY` and `ANTHROPIC_API_KEY`, then save with Ctrl+O, Enter and Ctrl+X. Then restart:
 
 ```bash
 systemctl restart c3-web c3-worker

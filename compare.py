@@ -3,7 +3,7 @@
 Usage:
     python compare.py <audio file or stem> [--reference ref.txt|ref.srt] [--out DIR]
 
-Reads output/<stem>/data/<stem>.*.norm.json (made by transcribe_deepgram.py / transcribe_groq.py)
+Reads output/<stem>/data/<stem>.*.norm.json (made by transcribe_deepgram.py / transcribe_openrouter.py)
 and writes output/<stem>/<stem>.comparison.md with:
   - speed and cost per model (this file, and per hour / per 100 hours of audio)
   - WER against a human-checked reference, if --reference is given

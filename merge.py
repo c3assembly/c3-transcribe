@@ -1,9 +1,14 @@
-"""Combine Deepgram and Groq Whisper transcripts of the same recording into one, and list the unsure spots.
+"""Combine Deepgram and a second engine's transcript of the same recording into one, and list the unsure spots.
+
+The second engine is Nemotron 3.5 (via OpenRouter) since 2026-12-05; before that it was Whisper Turbo.
+In the code and in flags.json it is still called "whisper" (field names kept so older files still load).
 
 Usage:
-    python merge.py <audio file> [--second whisper-large-v3-turbo|whisper-large-v3] [--min-confidence 0.8]
+    python merge.py <audio file> [--second nemotron-3.5-transcribe|whisper-large-v3-turbo|whisper-large-v3]
+                    [--min-confidence 0.8]
 
-Needs both transcripts first (transcribe_deepgram.py and transcribe_groq.py). Costs nothing.
+Needs both transcripts first (transcribe_deepgram.py and transcribe_openrouter.py; older Groq
+transcripts from transcribe_groq.py are used if there's no OpenRouter one). Costs nothing.
 
 How the two are combined:
   - Deepgram is the main transcript (it has speaker labels and a confidence score for every word).
@@ -15,8 +20,8 @@ How the two are combined:
   - Disagreements that are only formatting ("14" vs "fourteen", "okay" vs "ok") are ignored.
 
 Writes, in output/<stem>/:
-    <stem>.combined.nova-3+<second>.txt / .srt   the merged transcript
-    data/<stem>.combined.nova-3+<second>.norm.json
+    <stem>.combined.nova-3+<short name>.txt / .srt   the merged transcript (e.g. nova-3+nemotron-3.5)
+    data/<stem>.combined.nova-3+<short name>.norm.json
     data/<stem>.flags.json                        every unsure spot, read by review.py
 """
 
@@ -41,7 +46,7 @@ def load(stem: str, out: Path, tag: str) -> tuple[dict, object]:
         norm = json.loads((d / f"{stem}.{tag}.norm.json").read_text(encoding="utf-8"))
         raw = json.loads((d / f"{stem}.{tag}.raw.json").read_text(encoding="utf-8"))
     except FileNotFoundError as e:
-        sys.exit(f"Missing {Path(e.filename).name}. Transcribe with both Deepgram and Groq first.")
+        sys.exit(f"Missing {Path(e.filename).name}. Transcribe with both Deepgram and Whisper (OpenRouter) first.")
     return norm, raw
 
 
@@ -58,13 +63,15 @@ def merge(dg: dict, dg_raw: dict, wh: dict, wh_raw: list, min_conf: float) -> tu
     dg_words = [dict(w, confidence=c["confidence"]) for w, c in
                 zip(dg["words"], dg_raw["results"]["channels"][0]["alternatives"][0]["words"])]
     wh_words = wh["words"]
-    segs = [(c["offset"] + s["start"], c["offset"] + s["end"], s) for c in wh_raw for s in c["response"]["segments"]]
+    segs = [(c["offset"] + s["start"], c["offset"] + s["end"], s) for c in wh_raw
+            for s in c["response"].get("segments") or []]
 
     def whisper_seg_info(t: float) -> dict:
         for a, b, s in segs:
             if a <= t < b:
-                return {"no_speech_prob": round(s["no_speech_prob"], 3), "avg_logprob": round(s["avg_logprob"], 3),
-                        "compression_ratio": round(s["compression_ratio"], 2)}
+                # not every provider behind OpenRouter returns these, so keep only the ones present
+                return {k: round(s[k], n) for k, n in (("no_speech_prob", 3), ("avg_logprob", 3),
+                                                       ("compression_ratio", 2)) if s.get(k) is not None}
         return {}
 
     def nearest_speaker(t: float):
@@ -111,33 +118,48 @@ def merge(dg: dict, dg_raw: dict, wh: dict, wh_raw: list, min_conf: float) -> tu
     return merged, flags
 
 
-def run(audio: Path, out: Path, second: str = "whisper-large-v3-turbo", min_conf: float = 0.8) -> tuple[Path, list]:
+WHISPER_PROVIDERS = ("openrouter", "groq")   # first one with a transcript wins; groq = older recordings
+
+
+def whisper_tag(stem: str, out: Path, second: str) -> str:
+    for prov in WHISPER_PROVIDERS:
+        if (data_dir(out, stem) / f"{stem}.{prov}.{second}.norm.json").exists():
+            return f"{prov}.{second}"
+    return f"{WHISPER_PROVIDERS[0]}.{second}"   # load() then reports it missing
+
+
+SECOND = "nemotron-3.5-transcribe"   # default second engine (file tag after "openrouter.")
+
+
+def run(audio: Path, out: Path, second: str = SECOND, min_conf: float = 0.8) -> tuple[Path, list]:
     stem = audio.stem
     dg, dg_raw = load(stem, out, "deepgram.nova-3")
-    wh, wh_raw = load(stem, out, f"groq.{second}")
+    wh_tag = whisper_tag(stem, out, second)
+    wh, wh_raw = load(stem, out, wh_tag)
     words, flags = merge(dg, dg_raw, wh, wh_raw, min_conf)
 
-    model = "nova-3+" + second.replace("whisper-large-", "")
+    model = "nova-3+" + second.replace("whisper-large-", "").replace("-transcribe", "")
     result = {
         "provider": "combined", "model": model, "audio": str(audio), "duration": dg["duration"],
         "elapsed_s": max(dg["elapsed_s"], wh["elapsed_s"]), "cost_usd": dg["cost_usd"] + wh["cost_usd"],
         "request_ids": dg.get("request_ids", []) + wh.get("request_ids", []),
         "text": text(words), "segments": captions_from_words(words), "words": words,
     }
-    write_outputs(result, audio, out, {"sources": ["deepgram.nova-3", f"groq.{second}"], "min_confidence": min_conf})
+    write_outputs(result, audio, out, {"sources": ["deepgram.nova-3", wh_tag], "min_confidence": min_conf})
     flags_file = data_dir(out, stem) / f"{stem}.flags.json"
     flags_file.write_text(json.dumps({"transcript": f"{stem}.combined.{model}", "flags": flags}, indent=1),
                           encoding="utf-8")
     counts = {k: sum(f["kind"] == k for f in flags) for k in ("disagree", "only_whisper", "silent_gap")}
     print(f"{len(flags)} unsure spots: {counts['disagree']} disagreements, {counts['only_whisper']} heard only by "
-          f"Whisper, {counts['silent_gap']} long silences. Saved data/{flags_file.name}")
+          f"the second engine, {counts['silent_gap']} long silences. Saved data/{flags_file.name}")
     return flags_file, flags
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("audio", type=Path)
-    p.add_argument("--second", default="whisper-large-v3-turbo", choices=["whisper-large-v3-turbo", "whisper-large-v3"])
+    p.add_argument("--second", default=SECOND,
+                   help="second engine's file tag, e.g. nemotron-3.5-transcribe or whisper-large-v3-turbo")
     p.add_argument("--min-confidence", type=float, default=0.8)
     p.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = p.parse_args()

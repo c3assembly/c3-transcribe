@@ -33,7 +33,7 @@ Safety guard (the Dropbox class enforces it on every request, so a bug can't get
     - uploads never overwrite: an existing file is kept and the new one is renamed
 
 Needs DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN (see dropbox_setup.py),
-plus DEEPGRAM_API_KEY and GROQ_API_KEY. SOURCE_LINK is optional (without it only /Inbox is read).
+plus DEEPGRAM_API_KEY and OPENROUTER_API_KEY. SOURCE_LINK is optional (without it only /Inbox is read).
 The AI review only runs if ANTHROPIC_API_KEY is set.
 Exit code 0 = everything worked (or nothing to do), 1 = something failed.
 """
@@ -360,7 +360,7 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="show the plan without changing anything in Dropbox")
     p.add_argument("--since", default="", help="shared folder: only files uploaded on/after this date (YYYY-MM-DD)")
     p.add_argument("--folders", default="", help="shared folder: comma-separated campus folders (default: all)")
-    p.add_argument("--max", type=int, default=2, help="most recordings per run (Groq free tier: about 2 per hour)")
+    p.add_argument("--max", type=int, default=2, help="most recordings per run")
     args = p.parse_args()
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         sys.exit("--since must look like 2026-12-06")

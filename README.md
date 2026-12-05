@@ -2,15 +2,16 @@
 
 These scripts send service and podcast audio to a speech-to-text service and get back transcripts with timestamps: a plain `.txt` file and `.srt` captions.
 
-Two services are set up:
+Two services are set up. OpenRouter is one account that reaches many speech-to-text models; these are the ones we've tested:
 
 | Service | Model | Cost per hour of audio | Notes |
 |---|---|---|---|
-| Groq | `whisper-large-v3-turbo` | $0.04 | Cheapest and fastest |
-| Groq | `whisper-large-v3` | $0.11 | Slightly more careful version of the same model |
+| OpenRouter | `nvidia/nemotron-3.5-transcribe` | about $0.06 | **Most accurate we've tested** (2.2% of words wrong on the TED benchmark). Used by `process.py` |
+| OpenRouter | `whisper-large-v3-turbo` | about $0.01 | Cheapest, but less accurate through OpenRouter (3.4%) than it was on Groq |
+| OpenRouter | `whisper-large-v3` | about $0.03 | Slightly more careful version of the same model |
 | Deepgram | `nova-3` | $0.26 | Labels who is speaking (covered by our $200 free credit) |
 
-**Recommended: use Deepgram and Turbo together.** The merged transcript is the most accurate (2.2% of words wrong, against 2.4–2.6% for any single model), each model catches the other's failures, and an AI reviewer turns the spots where they disagree into a short listening list. See [docs/combining-models.md](docs/combining-models.md).
+**Recommended: use Deepgram and Nemotron together** (what `process.py` does since 2026-12-05). Each model catches the other's failures, and the spots where they disagree become a short listening list, about 40% shorter than with Whisper Turbo. Benchmark numbers: [docs/results.md](docs/results.md). See [docs/combining-models.md](docs/combining-models.md).
 
 ---
 
@@ -28,7 +29,7 @@ Copy `.env.example` to `.env` and paste in your API keys:
 
 ```
 DEEPGRAM_API_KEY=...
-GROQ_API_KEY=...
+OPENROUTER_API_KEY=...
 ```
 
 Keep `.env` private. It's your account's password for these services, so don't email it or commit it anywhere.
@@ -43,12 +44,13 @@ Open a terminal in this folder and run:
 python process.py "..\2026-18-26-2ndService.wav"
 ```
 
-This transcribes with Deepgram and Turbo at the same time, merges the two, and has Claude review the spots where they disagree. A 48-minute service takes about 2 minutes and costs about $0.55: $0.24 for transcription, most of it from the Deepgram credit, and about $0.30 for the review.
+This transcribes with Deepgram and Nemotron at the same time, merges the two, and has Claude review the spots where they disagree. A 48-minute service takes about 2 minutes and costs about $0.26 for transcription (Deepgram's $0.21 comes out of its free credit), plus about $0.30 if the AI review is on.
 
 To run one model on its own:
 
 ```
-python transcribe_groq.py     "<audio file>"                      # Whisper v3 (about $0.09 per service)
+python transcribe_openrouter.py "<audio file>" --model nvidia/nemotron-3.5-transcribe   # Nemotron (about $0.05 per service)
+python transcribe_openrouter.py "<audio file>" --model whisper-large-v3-turbo           # Whisper Turbo (about 1 cent)
 python transcribe_deepgram.py "<audio file>"                      # Deepgram (about $0.21 per service)
 python transcribe_deepgram.py "<audio file>" --keyterm "Nipowin" --keyterm "C3"   # help it with names
 ```
@@ -61,15 +63,17 @@ Each recording gets its own folder in `output/`:
 output/
   2026-18-26-2ndService/
     2026-18-26-2ndService.review.md                         <- START HERE: the short list of spots to listen to
-    2026-18-26-2ndService.reviewed.nova-3+v3-turbo.srt      <- final captions (import into Premiere / Resolve / YouTube)
-    2026-18-26-2ndService.reviewed.nova-3+v3-turbo.txt      <- final plain transcript
-    2026-18-26-2ndService.combined.nova-3+v3-turbo.srt/.txt <- merged, before the AI review
-    2026-18-26-2ndService.deepgram.nova-3.srt/.txt          <- each model on its own
+    2026-18-26-2ndService.reviewed.nova-3+nemotron-3.5.srt      <- final captions (import into Premiere / Resolve / YouTube)
+    2026-18-26-2ndService.reviewed.nova-3+nemotron-3.5.txt      <- final plain transcript
+    2026-18-26-2ndService.combined.nova-3+nemotron-3.5.srt/.txt <- merged, before the AI review (the final version while review is paused)
+    2026-18-26-2ndService.deepgram.nova-3.srt/.txt              <- each model on its own
     2026-18-26-2ndService.comparison.md                     <- report, if you ran compare.py
     data/        <- machine files (raw API replies). Don't edit; the other scripts read them
     reference/   <- clips for the hand-checked accuracy test
     logs/
 ```
+
+Recordings processed before 2026-12-05 have `nova-3+v3-turbo` in these names instead.
 
 ### 4. Optional: compare the models
 
@@ -87,12 +91,13 @@ This writes `<recording>.comparison.md` with cost, speed and timestamp agreement
 
 | Script | What it does | Costs money? |
 |---|---|---|
-| `process.py` | **Runs everything:** both transcriptions, merge, AI review. Skips steps already done | Yes, about $0.55 per service |
+| `process.py` | **Runs everything:** both transcriptions, merge, AI review. Skips steps already done | Yes, about $0.26 per service (+$0.30 with review) |
 | `trim.py` | Cuts the dead air at the start and end (from the transcript's word times) into `<name>.trimmed.mp3`, with captions shifted to match. Songs with lyrics are kept | No |
 | `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims and saves results to the app folder | Same as `process.py` |
-| `merge.py` | Combines the Deepgram and Turbo transcripts and lists the unsure spots | No |
+| `merge.py` | Combines the Deepgram and Nemotron transcripts and lists the unsure spots (`--second whisper-large-v3-turbo` for the old pairing) | No |
 | `review.py` | Claude checks the unsure spots, fixes the ones it's sure of, and writes the listening list. `--dry-run` shows the cost first | Yes, about $0.30 per service |
-| `transcribe_groq.py` | Transcribes with Groq Whisper. Long audio is cut into 5-minute pieces automatically, so there's no file-size limit to worry about | Yes, a few cents |
+| `transcribe_openrouter.py` | Transcribes with Whisper through OpenRouter (or any OpenRouter model with word timestamps, via `--model vendor/name`). Long audio is cut into 5-minute pieces automatically, so there's no file-size limit to worry about | Yes, a few cents |
+| `transcribe_groq.py` | The older version that calls Groq directly. Kept for old recordings; needs `GROQ_API_KEY` | Yes, a few cents |
 | `transcribe_deepgram.py` | Transcribes with Deepgram, including speaker labels | Yes, a few cents |
 | `compare.py` | Compares the models' transcripts of one recording | No |
 | `make_reference.py` | Cuts short clips and drafts a transcript for a person to check | No |
@@ -102,7 +107,7 @@ This writes `<recording>.comparison.md` with cost, speed and timestamp agreement
 
 Every script prints its own help with `python <script> --help`.
 
-Tip: `python transcribe_groq.py "<audio>" --rebuild` re-creates the `.txt` and `.srt` from the saved API reply without paying again. Use it after changing caption settings.
+Tip: `python transcribe_openrouter.py "<audio>" --rebuild` re-creates the `.txt` and `.srt` from the saved API reply without paying again. Use it after changing caption settings.
 
 ---
 

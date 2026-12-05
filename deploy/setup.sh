@@ -84,6 +84,6 @@ systemctl --no-pager --lines=0 status c3-web c3-worker | grep -E "●|Active:" |
 echo
 echo "Done. Open https://$DOMAIN"
 [ -n "$NEW_PASSWORD" ] && echo "Team password (save it now, it's also in $APP_DIR/.env): $NEW_PASSWORD"
-for k in DEEPGRAM_API_KEY GROQ_API_KEY ANTHROPIC_API_KEY; do
+for k in DEEPGRAM_API_KEY OPENROUTER_API_KEY ANTHROPIC_API_KEY; do
     [ -n "$(get_env $k)" ] || echo "Missing $k: add it with  sudo nano $APP_DIR/.env  then  sudo systemctl restart c3-worker"
 done

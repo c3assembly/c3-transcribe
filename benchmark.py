@@ -5,7 +5,7 @@ Usage:
     python benchmark.py --talks 0 1 2   # pick talks by index (0-10)
 
 Downloads each talk + its human transcript from Hugging Face (distil-whisper/tedlium-long-form,
-test split) into benchmark/data/, runs Deepgram Nova-3, Groq Whisper v3 and v3 Turbo on it, merges Deepgram + Turbo (merge.py)
+test split) into benchmark/data/, runs Deepgram Nova-3, Whisper v3, v3 Turbo and Nemotron 3.5 (OpenRouter) on it, merges Deepgram with Nemotron and with Turbo (merge.py)
 (results in benchmark/output/<talk>/, already-done runs are skipped), and writes
 benchmark/output/benchmark.md with word error rates.
 """
@@ -29,10 +29,13 @@ ROWS_URL = ("https://datasets-server.huggingface.co/rows?dataset=distil-whisper/
 DATA = SCRIPT_DIR / "benchmark" / "data"
 OUT = SCRIPT_DIR / "benchmark" / "output"
 RUNS = [("deepgram.nova-3", ["transcribe_deepgram.py"]),
-        ("groq.whisper-large-v3", ["transcribe_groq.py"]),
-        ("groq.whisper-large-v3-turbo", ["transcribe_groq.py", "--model", "whisper-large-v3-turbo"])]
-MERGED = "combined.nova-3+v3-turbo"   # made by merge.py from Deepgram + Turbo, no extra API cost
-SCORED = [tag for tag, _ in RUNS] + [MERGED]
+        ("openrouter.whisper-large-v3", ["transcribe_openrouter.py", "--model", "whisper-large-v3"]),
+        ("openrouter.whisper-large-v3-turbo", ["transcribe_openrouter.py", "--model", "whisper-large-v3-turbo"]),
+        ("openrouter.nemotron-3.5-transcribe", ["transcribe_openrouter.py", "--model", "nvidia/nemotron-3.5-transcribe"])]
+LEGACY = ["groq.whisper-large-v3", "groq.whisper-large-v3-turbo"]   # older runs, scored if their files exist
+MERGES = {"combined.nova-3+nemotron-3.5": "nemotron-3.5-transcribe",   # made by merge.py, no extra API cost
+          "combined.nova-3+v3-turbo": "whisper-large-v3-turbo"}
+SCORED = [tag for tag, _ in RUNS] + LEGACY + list(MERGES)
 
 
 def download(i: int) -> tuple[Path, str]:
@@ -69,12 +72,13 @@ def main():
 
     talks = [download(i) for i in args.talks]
     wavs = [w for w, _ in talks]
-    print("Transcribing (the three models run in parallel)...")
+    print(f"Transcribing ({len(RUNS)} models run in parallel)...")
     with ThreadPoolExecutor(len(RUNS)) as ex:
         list(ex.map(lambda r: run_provider(r[0], r[1], wavs), RUNS))
-    print("Merging Deepgram + Turbo...")
+    print("Merging Deepgram + Nemotron, and Deepgram + Turbo...")
     for wav in wavs:
-        merge.run(wav, OUT)
+        for second in MERGES.values():
+            merge.run(wav, OUT, second=second)
 
     rows, totals = [], {tag: {"ref": [], "hyp": [], "cost": 0.0} for tag in SCORED}
     minutes = 0.0

@@ -1,6 +1,6 @@
 # Using both models, plus the AI reviewer
 
-**Summary:** run Deepgram and Groq Whisper Turbo on every recording and merge the results. The merged transcript is the most accurate one we've measured. Where the two models disagree, those spots become a short list, which the Claude reviewer cuts down further before a person listens.
+**Summary:** run Deepgram and a second engine on every recording and merge the results. The second engine was Groq Whisper Turbo; since 2026-12-05 it's **Nemotron 3.5 through OpenRouter** (see [Second engine](#second-engine) below). The merged transcript is the most accurate one we've measured. Where the two models disagree, those spots become a short list, which the Claude reviewer cuts down further before a person listens.
 
 ## Why both
 
@@ -18,6 +18,21 @@ Deepgram's free $200 credit covers about 775 hours of audio, which is years at o
 
 We tested voting with Whisper v3 as a third model. It didn't help, because v3 and Turbo make the same mistakes.
 
+## Second engine
+
+Measured 5 December 2026 on the same TED talks:
+
+| Merged pair | Words wrong | Unsure spots (5 talks) | Second engine per hour of audio |
+|---|---|---|---|
+| Deepgram + Whisper Turbo (via OpenRouter) | 2.28% | 222 | ~$0.02 |
+| **Deepgram + Nemotron 3.5 (via OpenRouter)** | **2.28%** | **128** | ~$0.06 |
+
+Accuracy is the same and there are far fewer spots to check. Nemotron makes different mistakes from Deepgram, so where they agree they're usually both right. Whisper through OpenRouter is served by DeepInfra and scored worse alone than Groq's Whisper did (3.4% vs 2.6%).
+
+Nemotron has none of Whisper's per-section "probably no speech" scores. Those never caught the invented text in the 2nd service anyway. The merge flags gaps and disagreements without them.
+
+The tables above this section are from the Groq Whisper era (4 December).
+
 ## How to run it
 
 ```
@@ -28,7 +43,7 @@ This runs the steps below, about 1–2 minutes for a service. Steps already done
 
 | Step | Script | What happens | Cost |
 |---|---|---|---|
-| 1 | `transcribe_deepgram.py` + `transcribe_groq.py` | Both models transcribe at the same time | ~$0.24 |
+| 1 | `transcribe_deepgram.py` + `transcribe_openrouter.py` (Nemotron 3.5) | Both models transcribe at the same time | ~$0.26 |
 | 2 | `merge.py` | Combines them and lists every unsure spot | free |
 | 3 | `review.py` | Claude settles what it can; the rest goes on a listening list | ~$0.30 |
 

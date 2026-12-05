@@ -226,7 +226,7 @@ async def upload(request: Request, name: str):
 
 # ---------- job page ----------
 
-ORDER = [".review.md", ".reviewed.", ".combined.", ".deepgram.", ".groq."]
+ORDER = [".review.md", ".reviewed.", ".combined.", ".deepgram.", ".openrouter.", ".groq."]
 
 
 def result_files(stem: str) -> dict[str, Path]:

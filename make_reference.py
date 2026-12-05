@@ -50,9 +50,12 @@ def main():
     stem = args.audio.stem
     try:
         dg = json.loads((data_dir(args.out, stem) / f"{stem}.deepgram.nova-3.norm.json").read_text(encoding="utf-8"))
-        wh = json.loads((data_dir(args.out, stem) / f"{stem}.groq.whisper-large-v3.norm.json").read_text(encoding="utf-8"))
+        wh_file = next((f for f in (data_dir(args.out, stem) / f"{stem}.{p}.whisper-large-v3.norm.json"
+                                    for p in ("openrouter", "groq")) if f.exists()),
+                       data_dir(args.out, stem) / f"{stem}.openrouter.whisper-large-v3.norm.json")
+        wh = json.loads(wh_file.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
-        sys.exit(f"Missing transcript ({e.filename}). Run the Deepgram and Groq v3 scripts first.")
+        sys.exit(f"Missing transcript ({e.filename}). Run the Deepgram and Whisper v3 (OpenRouter) scripts first.")
 
     ref_dir = recording_dir(args.out, stem) / "reference"
     ref_dir.mkdir(parents=True, exist_ok=True)
