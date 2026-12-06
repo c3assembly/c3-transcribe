@@ -93,9 +93,9 @@ This writes `<recording>.comparison.md` with cost, speed and timestamp agreement
 |---|---|---|
 | `process.py` | **Runs everything:** both transcriptions, merge, AI review. Skips steps already done | Yes, about $0.26 per service (+$0.30 with review) |
 | `trim.py` | Cuts the dead air at the start and end (from the transcript's word times) into `<name>.trimmed.mp3`, with captions shifted to match. Songs with lyrics are kept | No |
-| `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims and saves results to the app folder | Same as `process.py` |
+| `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims and saves results to the app folder. `--agent-review` then `--finish-review` adds the AI review done by the cloud session itself | Same as `process.py` |
 | `merge.py` | Combines the Deepgram and Nemotron transcripts and lists the unsure spots (`--second whisper-large-v3-turbo` for the old pairing) | No |
-| `review.py` | Claude checks the unsure spots, fixes the ones it's sure of, and writes the listening list. `--dry-run` shows the cost first | Yes, about $0.30 per service |
+| `review.py` | Claude checks the unsure spots, fixes the ones it's sure of, and writes the listening list. `--dry-run` shows the cost first. `--export`/`--import` lets a Claude session do it instead, at no extra cost | API: about $0.30 per service. Session: included in the Claude plan |
 | `transcribe_openrouter.py` | Transcribes with Whisper through OpenRouter (or any OpenRouter model with word timestamps, via `--model vendor/name`). Long audio is cut into 5-minute pieces automatically, so there's no file-size limit to worry about | Yes, a few cents |
 | `transcribe_groq.py` | The older version that calls Groq directly. Kept for old recordings; needs `GROQ_API_KEY` | Yes, a few cents |
 | `transcribe_deepgram.py` | Transcribes with Deepgram, including speaker labels | Yes, a few cents |

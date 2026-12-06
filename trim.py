@@ -14,6 +14,7 @@ Writes into output/<stem>/:
     <stem>.trim.txt         where it cut and how much, in plain words
     <stem>.trimmed.mp3      the trimmed audio (stereo 96k MP3, fine for listening and editing)
     <stem>.trimmed.srt      captions shifted to line up with the trimmed audio
+    <stem>.trimmed.reviewed.srt   the same from the AI-reviewed transcript, once there is one
 Free: no API calls, just ffmpeg.
 """
 
@@ -90,8 +91,27 @@ def run(audio: Path, out: Path, source: Path | None = None) -> Path:
                     str(folder / f"{stem}.trimmed.mp3")], check=True, capture_output=True)
     captions = captions_from_words(shifted_words(words, start, end))
     (folder / f"{stem}.trimmed.srt").write_text(build_srt(captions), encoding="utf-8")
+    reviewed_captions(out, stem)
     print("\n".join(summary))
     return folder
+
+
+def reviewed_captions(out: Path, stem: str) -> Path | None:
+    """Reviewed captions lined up with the trimmed audio. Needs both trim.py and the review to have run.
+
+    The cut is worked out from the merged transcript (as in run), so it matches the trimmed audio exactly.
+    """
+    folder, data = recording_dir(out, stem), data_dir(out, stem)
+    merged = sorted(data.glob(f"{stem}.combined.*.norm.json"))
+    reviewed = sorted(data.glob(f"{stem}.reviewed.*.norm.json"))
+    if not (merged and reviewed and (folder / f"{stem}.trim.txt").exists()):
+        return None
+    m = json.loads(merged[0].read_text(encoding="utf-8"))
+    start, end = plan(m["words"], float(m["duration"]))
+    words = json.loads(reviewed[0].read_text(encoding="utf-8"))["words"]
+    path = folder / f"{stem}.trimmed.reviewed.srt"
+    path.write_text(build_srt(captions_from_words(shifted_words(words, start, end))), encoding="utf-8")
+    return path
 
 
 def main():

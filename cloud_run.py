@@ -5,6 +5,17 @@ Usage:
     python cloud_run.py --check          only check the connections and list what's new
     python cloud_run.py --dry-run        show what would happen without changing anything
     python cloud_run.py --since 2026-12-06 --folders Midtown,Hamilton,Etobicoke --max 2
+    python cloud_run.py --agent-review   ... and leave the AI review to the Claude session running this
+    python cloud_run.py --finish-review  check that session's answers and upload the reviewed files
+
+AI review, two ways:
+  - ANTHROPIC_API_KEY set (and no --agent-review): process.py reviews through the API (about $0.30 per service).
+  - --agent-review: the Claude session running this script does the review itself, free on the Claude plan.
+    After uploading each recording's results as usual, the run saves a review job in review_jobs/ and
+    lists batch files (data/<stem>.review/batch_NN.md). The session reads each batch and writes the
+    answer file named in it, then runs --finish-review. That checks every answer (all spots answered,
+    right format), applies them and uploads <name>.review.md and the .reviewed.* files to the same
+    /Done folder. If an answer is wrong it says what, changes nothing, and can be run again.
 
 Where recordings come from:
   1. The church's shared folder, read straight from its shared link (SOURCE_LINK). READ ONLY:
@@ -17,7 +28,7 @@ Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/
     /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt), the trimmed audio
                             (<name>.trimmed.mp3, dead air cut from start and end) with matching
                             captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut;
-                            <name>.review.md if the AI review is on. If that folder already exists, the results go
+                            <name>.review.md and .reviewed.* if the AI review is on. If that folder already exists, the results go
                             to "<name> (2)/" and so on. Nothing is overwritten.
     /Processed/             recordings from /Inbox once done, plus one small "<campus> - <file>
                             [id].json" note per shared-folder recording, so it isn't done twice.
@@ -41,6 +52,7 @@ Exit code 0 = everything worked (or nothing to do), 1 = something failed.
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +61,7 @@ from pathlib import Path
 
 import requests
 
+import review
 import trim
 from common import SCRIPT_DIR, load_key, recording_dir
 
@@ -58,6 +71,7 @@ AUDIO = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".webm", ".mp
 PROCESS_TIMEOUT = 90 * 60
 SHRINK_TIMEOUT = 30 * 60
 MAX_UPLOAD = 145_000_000  # single-request Dropbox uploads stop at 150 MB
+REVIEW_JOBS = SCRIPT_DIR / "review_jobs"  # local only: recordings waiting for the session's review
 NOTE_ID = re.compile(r"\[([A-Za-z0-9_-]+)\]\.json$")
 
 # --- Safety guard -------------------------------------------------------------------------------
@@ -293,7 +307,7 @@ def make_trim(audio: Path, out: Path, source: Path) -> str:
         return " (trim skipped, see log)"
 
 
-def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool) -> str:
+def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool, agent: bool = False) -> str:
     # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
     results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
     too_big = [f.name for f in results if f.stat().st_size > MAX_UPLOAD]
@@ -301,13 +315,81 @@ def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bo
         if f.name not in too_big:
             dbx.upload(f, f"{folder}/{f.name}")
     reviewed = any(f.name.endswith(".review.md") for f in results)
-    note = "" if reviewed else " (AI review skipped, see log)" if review else " (AI review off: no ANTHROPIC_API_KEY)"
+    note = ("" if reviewed or agent else " (AI review skipped, see log)" if review
+            else " (AI review off: no ANTHROPIC_API_KEY)")
     if too_big:
         note += f" (too big to upload: {', '.join(too_big)})"
     return f"{len(results) - len(too_big)} files in {folder}/" + note
 
 
-def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[bool, str]:
+# --- AI review by the Claude session running this script (--agent-review) --------------------------
+
+def save_review_job(audio: Path, out: Path, folder: str) -> str:
+    """Keep what the review needs (not the audio) and write its batch files. Never fails the recording."""
+    try:
+        job = REVIEW_JOBS / re.sub(r'[\\/:*?"<>|]+', " - ", folder.strip("/"))
+        if job.exists():
+            shutil.rmtree(job)
+        rec = recording_dir(out, audio.stem)
+        uploaded = sorted(p.name for p in rec.iterdir() if p.is_file())
+        shutil.copytree(rec, job / "output" / audio.stem, ignore=shutil.ignore_patterns("*.mp3", "*.wav"))
+        (job / "job.json").write_text(json.dumps({"audio": audio.name, "folder": folder, "uploaded": uploaded},
+                                                 indent=1), encoding="utf-8")
+        pairs = review.export(Path(audio.name), job / "output")
+        return f" (AI review: {len(pairs)} batch(es) waiting for this session)"
+    except (SystemExit, Exception) as e:
+        print(f"Review job not saved: {e}", flush=True)
+        return " (AI review job not saved, see log)"
+
+
+def pending_jobs() -> list[tuple[Path, dict]]:
+    return [(j.parent, json.loads(j.read_text(encoding="utf-8"))) for j in sorted(REVIEW_JOBS.glob("*/job.json"))]
+
+
+def print_review_todo() -> None:
+    jobs = pending_jobs()
+    if not jobs:
+        return
+    print("\n=== AI review for this session ===")
+    print("For each batch file below: read it and write ONLY the JSON answer to the answer file it names.\n"
+          "Then run: python cloud_run.py --finish-review")
+    for job, info in jobs:
+        folder = review.session_dir(Path(info["audio"]), job / "output")
+        batches = sorted(folder.glob("batch_*.md"))
+        print(f"{info['folder']}: {len(batches)} batch(es)")
+        for b in batches:
+            answer = folder / b.name.replace("batch_", "answer_").replace(".md", ".json")
+            print(f"  read  {b}\n  write {answer}" + ("   (already written)" if answer.exists() else ""))
+
+
+def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
+    summary = []
+    for job, info in pending_jobs():
+        audio, out = Path(info["audio"]), job / "output"
+        try:
+            report, problems = review.import_answers(audio, out)
+        except (SystemExit, Exception) as e:
+            report, problems = None, [str(e)]
+        if problems:
+            summary.append((info["folder"], False, "answers need fixing, nothing uploaded:\n    - "
+                            + "\n    - ".join(problems)))
+            continue
+        rec = recording_dir(out, audio.stem)
+        new = sorted(p for p in rec.iterdir() if p.is_file() and p.name not in info["uploaded"])
+        for f in new:
+            dbx.upload(f, f"{info['folder']}/{f.name}")
+        first = report.read_text(encoding="utf-8").splitlines()[2] if report else ""
+        if not dbx.dry_run:
+            done = REVIEW_JOBS / "_done" / job.name
+            if done.exists():
+                shutil.rmtree(done)
+            done.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(job), str(done))
+        summary.append((info["folder"], True, f"{len(new)} reviewed file(s) uploaded. {first}"))
+    return summary
+
+
+def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool, agent: bool = False) -> tuple[bool, str]:
     name = entry["name"]
     audio = work / name
     print(f"\n=== Inbox: {name} ({entry['size'] / 1e6:.0f} MB) ===", flush=True)
@@ -320,12 +402,16 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool) -> tuple[
         dbx.move(entry["path_display"], f"/Failed/{name}")
         return False, log.splitlines()[-1] if log else "process.py failed"
     trimmed = make_trim(audio, out, audio)
-    msg = upload_results(dbx, audio, out, dbx.results_folder(audio.stem), review) + trimmed
+    folder = dbx.results_folder(audio.stem)
+    msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
+    if agent:
+        msg += save_review_job(audio, out, folder)
     dbx.move(entry["path_display"], f"/Processed/{name}")
     return True, msg
 
 
-def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool) -> tuple[bool, str]:
+def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool,
+                   agent: bool = False) -> tuple[bool, str]:
     print(f"\n=== {item['path']} ({item['size'] / 1e6:.0f} MB) ===", flush=True)
     original = work / "download" / f"original{Path(item['name']).suffix.lower()}"
     original.parent.mkdir()
@@ -347,7 +433,9 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
         return False, log.splitlines()[-1] if log else "process.py failed"
     trimmed = make_trim(audio, out, original)
     folder = dbx.results_folder(audio.stem, item["campus"])
-    msg = upload_results(dbx, audio, out, folder, review) + trimmed
+    msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
+    if agent:
+        msg += save_review_job(audio, out, folder)
     note["results"] = folder
     note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
     dbx.upload(note_file, f"/Processed/{note_name(item)}")
@@ -361,6 +449,10 @@ def main():
     p.add_argument("--since", default="", help="shared folder: only files uploaded on/after this date (YYYY-MM-DD)")
     p.add_argument("--folders", default="", help="shared folder: comma-separated campus folders (default: all)")
     p.add_argument("--max", type=int, default=2, help="most recordings per run")
+    p.add_argument("--agent-review", action="store_true",
+                   help="leave the AI review to the Claude session running this (free on the Claude plan)")
+    p.add_argument("--finish-review", action="store_true",
+                   help="check the session's review answers and upload the reviewed files (nothing else)")
     args = p.parse_args()
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         sys.exit("--since must look like 2026-12-06")
@@ -368,6 +460,18 @@ def main():
     limit = max(args.max, 0)
 
     dbx = Dropbox(dry_run=args.dry_run)
+    if args.finish_review:
+        summary = finish_reviews(dbx)
+        print("\n=== AI review summary ===")
+        for label, ok, msg in summary:
+            print(f"{'DONE  ' if ok else 'FIX   '} {label}: {msg}")
+        if not summary:
+            print("No review jobs waiting.")
+        if not all(ok for _, ok, _ in summary):
+            print("Fix the answer files listed above, then run --finish-review again.")
+            sys.exit(1)
+        return
+
     files = dbx.list_files("/Inbox")
     inbox = [e for e in files if Path(e["name"]).suffix.lower() in AUDIO]
     skipped = [e["name"] for e in files if e not in inbox]
@@ -407,17 +511,19 @@ def main():
                       f"    note    -> /Processed/{note_name(e)}")
         return
 
-    review = has_key("ANTHROPIC_API_KEY")
-    print("AI review: " + ("on" if review else "off (no ANTHROPIC_API_KEY), transcripts and captions only"))
+    agent = args.agent_review
+    review = has_key("ANTHROPIC_API_KEY") and not agent
+    print("AI review: " + ("by this Claude session (--agent-review)" if agent else "on (API)" if review
+                           else "off (no ANTHROPIC_API_KEY), transcripts and captions only"))
     summary = []
     for kind, entry in todo:
         label = entry["name"] if kind == "inbox" else entry["path"]
         with tempfile.TemporaryDirectory(prefix="c3-") as tmp:  # one file at a time keeps disk use small
             try:
                 if kind == "inbox":
-                    ok, msg = process_inbox(dbx, entry, Path(tmp), review)
+                    ok, msg = process_inbox(dbx, entry, Path(tmp), review, agent)
                 else:
-                    ok, msg = process_shared(dbx, link, entry, Path(tmp), review)
+                    ok, msg = process_shared(dbx, link, entry, Path(tmp), review, agent)
             except Exception as e:  # keep going with the others; this one is tried again next run
                 ok, msg = False, f"{type(e).__name__}: {e}"
             summary.append((label, ok, msg))
@@ -427,6 +533,8 @@ def main():
         print(f"{'DONE  ' if ok else 'FAILED'} {label}: {msg}")
     if waiting:
         print(f"{len(waiting)} recording(s) left for the next run.")
+    if agent:
+        print_review_todo()
     if not all(ok for _, ok, _ in summary):
         sys.exit(1)
 

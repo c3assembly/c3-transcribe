@@ -79,7 +79,7 @@ The agent copies the code from the private repo `marchji2415/c3-transcribe`. In 
 
 ### 3. Set up the cloud environment
 
-At https://claude.ai/code, open the environment settings (the environment is called "Default"):
+At https://claude.ai/code, open the environment settings (the environment is called "Podcast_Automation". The "Default" environment is empty; don't use it):
 
 - **Setup script:**
   ```bash
