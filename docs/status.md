@@ -62,7 +62,7 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
    - **Repo:** `marchji2415/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
-6. **A short weekly message** (email or Slack) saying what's ready and flagging any ⚠, so nobody has to check Dropbox.
+6. **Slack message (built 2026-12-07, not live yet).** The run posts what's ready, any ⚠, and failures to one Slack channel. Testing first in a separate test workspace, because the main workspace has hit the free plan's 10-app limit. To turn it on: create the webhook, add `SLACK_WEBHOOK_URL` and the allowed domain `hooks.slack.com` to the cloud environment, and run `python slack_message.py --test`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional). Later: move it to the main workspace (free up an app slot there).
 7. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
 8. Small: don't upload a "trimmed" copy when trim cut nothing.
 

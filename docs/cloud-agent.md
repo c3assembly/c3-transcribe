@@ -96,10 +96,11 @@ At https://claude.ai/code, open the environment settings (the environment is cal
   openrouter.ai
   api.dropboxapi.com
   content.dropboxapi.com
+  hooks.slack.com
   ```
-  `api.anthropic.com` is already allowed.
+  `api.anthropic.com` is already allowed. `hooks.slack.com` is only needed for the Slack message.
 - **Keys:**
-  - Put `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` `DROPBOX_REFRESH_TOKEN` and `SOURCE_LINK` (the view-only shared-folder link) in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review.
+  - Put `DEEPGRAM_API_KEY`, `OPENROUTER_API_KEY`, `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET` `DROPBOX_REFRESH_TOKEN` and `SOURCE_LINK` (the view-only shared-folder link) in as **environment variables**. `ANTHROPIC_API_KEY` is optional: add it only to turn on the AI review. `SLACK_WEBHOOK_URL` is optional: add it to get the Slack message (step 6).
   - Make separate keys just for this agent, with a spending limit where the service offers one. Anything in an environment variable can be read inside the agent's workspace, so a separate key can be switched off without affecting anything else.
   - *Later:* Deepgram and OpenRouter could move to "network secrets", which the agent never sees. That needs a small code change and a test first.
 
@@ -122,6 +123,26 @@ Claude can create it from Claude Code. The plan is:
 3. Check `Done/`.
 
 Then try a full service.
+
+### 6. Slack message (optional)
+
+After each run, the code (`slack_message.py`) posts a short message to one Slack channel, so nobody has to check Dropbox:
+
+```
+C3 podcast, Sun 14 Dec 2026
+✅ Midtown: Nov 29 2nd service: “Walking in Faith” (41:20) is ready. In Done/Midtown/Nov 29 2nd service/
+⚠️ Hamilton: Sunday: “Sunday Service” (1:32:10) is the whole service, not just the message: <why>. Listen before publishing.
+❌ Etobicoke: ETO 1st: failed (<reason>). Details are in the run log on claude.ai and in Dropbox /Failed.
+```
+
+- **When:** with `--agent-review`, the first step only posts failures. `--finish-review` posts one line per finished episode, or 🔧 if Claude's answers need fixing; a ✅ follows once it has fixed them. A run that stops with an error posts that too. Nothing is posted when there was nothing new, or for `--check` and `--dry-run`.
+- **It can't break a run.** Without `SLACK_WEBHOOK_URL` nothing is sent. If Slack can't be reached, the log says so and the run carries on.
+- **Set up:**
+  1. At https://api.slack.com/apps: **Create New App**, then **From scratch** (or "starter app"; not "AI agent"). Pick the workspace.
+  2. **Incoming Webhooks**: turn it **On**, **Add New Webhook**, pick the channel, **Allow**, copy the address (`https://hooks.slack.com/services/...`).
+  3. Put it in the cloud environment as `SLACK_WEBHOOK_URL` and add `hooks.slack.com` to the allowed domains (step 3 above). To try it from a PC, put it in `.env` and run `python slack_message.py --test`.
+- **The address is like a password:** anyone who has it can post to the channel. Keep it out of GitHub and chat. If it leaks, delete the webhook in Slack and make a new one.
+- **Free Slack plans allow 10 apps.** If the workspace is full, remove an unused app first.
 
 ## Things to know
 

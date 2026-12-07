@@ -121,7 +121,9 @@ def fake_process(results=(".txt", ".srt"), fail=False):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.patches = [mock.patch.object(cloud_run, "load_key", lambda name: "fake")]
+        self.slack = []   # Slack messages the run would post; nothing is ever sent from a test
+        self.patches = [mock.patch.object(cloud_run, "load_key", lambda name: "fake"),
+                        mock.patch.object(cloud_run.slack_message, "send", self.slack.append)]
         for p in self.patches:
             p.start()
 

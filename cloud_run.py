@@ -75,6 +75,7 @@ import requests
 
 import episode
 import review
+import slack_message
 import trim
 from common import SCRIPT_DIR, load_key, recording_dir
 
@@ -425,7 +426,7 @@ def print_review_todo() -> None:
             print(f"  read  {task}\n  write {answer}" + ("   (already written)" if answer.exists() else ""))
 
 
-def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
+def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str, dict | None]]:
     summary = []
     for job, info in pending_jobs():
         audio, out = Path(info["audio"]), job / "output"
@@ -437,7 +438,7 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
         problems += review_problems
         if problems:
             summary.append((info["folder"], False, "answers need fixing, nothing uploaded:\n    - "
-                            + "\n    - ".join(problems)))
+                            + "\n    - ".join(problems), None))
             continue
         source = job / info["source"] if info.get("source") else None
         made = (make_episode(dbx, audio, out, source, job) if source and source.exists()
@@ -447,6 +448,7 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
         for f in new:
             dbx.upload(f, f"{info['folder']}/{f.name}")
         first = report.read_text(encoding="utf-8").splitlines()[2] if report else ""
+        brief = slack_message.episode_brief(rec, audio.stem, info["folder"])   # before the job is moved away
         if not dbx.dry_run:
             for kept in ("source", "assets"):   # the big audio files aren't needed any more
                 shutil.rmtree(job / kept, ignore_errors=True)
@@ -455,11 +457,12 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
                 shutil.rmtree(done)
             done.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(job), str(done))
-        summary.append((info["folder"], True, f"{len(new)} file(s) uploaded{made}. {first}"))
+        summary.append((info["folder"], True, f"{len(new)} file(s) uploaded{made}. {first}", brief))
     return summary
 
 
-def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool, agent: bool = False) -> tuple[bool, str]:
+def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool,
+                  agent: bool = False) -> tuple[bool, str, dict | None]:
     name = entry["name"]
     audio = work / name
     print(f"\n=== Inbox: {name} ({entry['size'] / 1e6:.0f} MB) ===", flush=True)
@@ -470,7 +473,7 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool, agent: bo
         log_file.write_text(log, encoding="utf-8")
         dbx.upload(log_file, f"/Failed/{name}.log")
         dbx.move(entry["path_display"], f"/Failed/{name}")
-        return False, log.splitlines()[-1] if log else "process.py failed"
+        return False, (log.splitlines()[-1] if log else "process.py failed"), None
     trimmed = make_trim(audio, out, audio)
     if not agent:   # with --agent-review the episode is made once the session has found the message
         trimmed += make_episode(dbx, audio, out, audio, work)
@@ -479,11 +482,11 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool, agent: bo
     if agent:
         msg += save_review_job(audio, out, folder, audio)
     dbx.move(entry["path_display"], f"/Processed/{name}")
-    return True, msg
+    return True, msg, episode_brief(out, audio.stem, folder, agent)
 
 
 def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool,
-                   agent: bool = False) -> tuple[bool, str]:
+                   agent: bool = False) -> tuple[bool, str, dict | None]:
     print(f"\n=== {item['path']} ({item['size'] / 1e6:.0f} MB) ===", flush=True)
     original = work / "download" / f"original{Path(item['name']).suffix.lower()}"
     original.parent.mkdir()
@@ -502,7 +505,7 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
         dbx.upload(log_file, f"/Failed/{note_name(item)[:-5]}.log")
         note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
         dbx.upload(note_file, f"/Failed/{note_name(item)}")
-        return False, log.splitlines()[-1] if log else "process.py failed"
+        return False, (log.splitlines()[-1] if log else "process.py failed"), None
     trimmed = make_trim(audio, out, original)
     if not agent:   # with --agent-review the episode is made once the session has found the message
         trimmed += make_episode(dbx, audio, out, original, work)
@@ -513,7 +516,12 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
     note["results"] = folder
     note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
     dbx.upload(note_file, f"/Processed/{note_name(item)}")
-    return True, msg
+    return True, msg, episode_brief(out, audio.stem, folder, agent)
+
+
+def episode_brief(out: Path, stem: str, folder: str, agent: bool) -> dict | None:
+    """For the Slack message. None with --agent-review: the episode is made later, at --finish-review."""
+    return None if agent else slack_message.episode_brief(recording_dir(out, stem), stem, folder)
 
 
 def main():
@@ -537,11 +545,14 @@ def main():
     if args.finish_review:
         summary = finish_reviews(dbx)
         print("\n=== AI review summary ===")
-        for label, ok, msg in summary:
+        for label, ok, msg, _ in summary:
             print(f"{'DONE  ' if ok else 'FIX   '} {label}: {msg}")
         if not summary:
             print("No review jobs waiting.")
-        if not all(ok for _, ok, _ in summary):
+        elif not args.dry_run:
+            slack_message.send(slack_message.report(
+                [slack_message.line(label, ok, msg, brief, fixing=not ok) for label, ok, msg, brief in summary]))
+        if not all(ok for _, ok, _, _ in summary):
             print("Fix the answer files listed above, then run --finish-review again.")
             sys.exit(1)
         return
@@ -595,23 +606,49 @@ def main():
         with tempfile.TemporaryDirectory(prefix="c3-") as tmp:  # one file at a time keeps disk use small
             try:
                 if kind == "inbox":
-                    ok, msg = process_inbox(dbx, entry, Path(tmp), review, agent)
+                    ok, msg, brief = process_inbox(dbx, entry, Path(tmp), review, agent)
                 else:
-                    ok, msg = process_shared(dbx, link, entry, Path(tmp), review, agent)
+                    ok, msg, brief = process_shared(dbx, link, entry, Path(tmp), review, agent)
             except Exception as e:  # keep going with the others; this one is tried again next run
-                ok, msg = False, f"{type(e).__name__}: {e}"
-            summary.append((label, ok, msg))
+                ok, msg, brief = False, f"{type(e).__name__}: {e}", None
+            summary.append((label, ok, msg, brief))
 
     print("\n=== Summary ===")
-    for label, ok, msg in summary:
+    for label, ok, msg, _ in summary:
         print(f"{'DONE  ' if ok else 'FAILED'} {label}: {msg}")
     if waiting:
         print(f"{len(waiting)} recording(s) left for the next run.")
+    post_summary(summary, len(waiting), agent)
     if agent:
         print_review_todo()
-    if not all(ok for _, ok, _ in summary):
+    if not all(ok for _, ok, _, _ in summary):
         sys.exit(1)
 
 
+def post_summary(summary: list, waiting: int, agent: bool) -> None:
+    """Slack: every recording; with --agent-review only the failures (--finish-review announces the rest)."""
+    shown = [s for s in summary if not (agent and s[1])]
+    if not shown:
+        return
+    notes = []
+    if len(shown) < len(summary):
+        notes.append(f"{len(summary) - len(shown)} other(s) are with Claude for review; "
+                     "another message follows when their episodes are ready.")
+    if waiting:
+        notes.append(f"{waiting} more recording(s) wait for the next run.")
+    slack_message.send(slack_message.report(
+        [slack_message.line(label, ok, msg, brief) for label, ok, msg, brief in shown], " ".join(notes)))
+
+
+def cli() -> None:
+    """main(), but a run that stops with an error still tells the Slack channel (then fails as before)."""
+    try:
+        main()
+    except Exception as e:
+        if not {"--check", "--dry-run"} & set(sys.argv):
+            slack_message.send(slack_message.crashed(e))
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    cli()
