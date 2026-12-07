@@ -93,7 +93,8 @@ This writes `<recording>.comparison.md` with cost, speed and timestamp agreement
 |---|---|---|
 | `process.py` | **Runs everything:** both transcriptions, merge, AI review. Skips steps already done | Yes, about $0.26 per service (+$0.30 with review) |
 | `trim.py` | Cuts the dead air at the start and end (from the transcript's word times) into `<name>.trimmed.mp3`, with captions shifted to match. Songs with lyrics are kept | No |
-| `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims and saves results to the app folder. `--agent-review` then `--finish-review` adds the AI review done by the cloud session itself | Same as `process.py` |
+| `episode.py` | Makes the podcast episode: intro + **only the message** (sermon) + outro, levelled to podcast loudness, with captions for Spotify (no speaker labels) and a title and description. A Claude session finds where the message starts and ends (`--export` writes its task); without an answer, or if the answer doesn't look right, it uses the whole service and says why | No |
+| `cloud_run.py` | What the cloud task runs: finds new recordings in the shared Dropbox folder (read only), shrinks, transcribes, trims, makes the episode and saves results to the app folder. `--agent-review` then `--finish-review` adds the AI review and the message finder, both done by the cloud session itself | Same as `process.py` |
 | `merge.py` | Combines the Deepgram and Nemotron transcripts and lists the unsure spots (`--second whisper-large-v3-turbo` for the old pairing) | No |
 | `review.py` | Claude checks the unsure spots, fixes the ones it's sure of, and writes the listening list. `--dry-run` shows the cost first. `--export`/`--import` lets a Claude session do it instead, at no extra cost | API: about $0.30 per service. Session: included in the Claude plan |
 | `transcribe_openrouter.py` | Transcribes with Whisper through OpenRouter (or any OpenRouter model with word timestamps, via `--model vendor/name`). Long audio is cut into 5-minute pieces automatically, so there's no file-size limit to worry about | Yes, a few cents |
@@ -115,6 +116,7 @@ Tip: `python transcribe_openrouter.py "<audio>" --rebuild` re-creates the `.txt`
 
 - [docs/combining-models.md](docs/combining-models.md): why we use both models, how the merge and AI reviewer work, and how to tune them
 - [docs/status.md](docs/status.md): **where we are**, what's next and open questions
+- [docs/episode-method.md](docs/episode-method.md): **how the podcast episode is made**: finding the message, the safety net, sound settings, and test results
 - [docs/cloud-agent.md](docs/cloud-agent.md): **the chosen setup**. A Claude cloud agent picks up recordings from Dropbox each week (`cloud_run.py`), with no server
 - [docs/deploy.md](docs/deploy.md): alternative, **set up a server**, so staff upload on a web page and everything runs automatically
 - [docs/backend-plan.md](docs/backend-plan.md): how the server works, what's next (review page, AI trimming of the start and end)

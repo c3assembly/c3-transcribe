@@ -7,6 +7,7 @@ No network, no API keys, nothing is sent anywhere.
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -132,14 +133,16 @@ class Base(unittest.TestCase):
         with mock.patch.object(cloud_run.requests, "post", fake.post):
             return Dropbox(dry_run=dry_run)
 
-    def run_main(self, fake, *argv, process=None, has_anthropic=False):
+    def run_main(self, fake, *argv, process=None, has_anthropic=False, real_episode=False):
         keys = {"ANTHROPIC_API_KEY"} if has_anthropic else set()
         if fake.shared:
             keys.add("SOURCE_LINK")
+        make_episode = cloud_run.make_episode if real_episode else (lambda *a: "")
         with mock.patch.object(cloud_run.requests, "post", fake.post), \
              mock.patch.object(cloud_run.subprocess, "run", process or fake_process()), \
              mock.patch.object(cloud_run, "shrink", lambda src, dest: dest.write_bytes(src.read_bytes())), \
              mock.patch.object(cloud_run, "make_trim", lambda *a: ""), \
+             mock.patch.object(cloud_run, "make_episode", make_episode), \
              mock.patch.object(cloud_run, "has_key", lambda name: name in keys), \
              mock.patch.object(sys, "argv", ["cloud_run.py", *argv]), \
              mock.patch("builtins.print"):
@@ -185,6 +188,41 @@ class GuardTests(Base):
         for dest in ("/Inbox/a.wav", "/Processed/a.wav", "/Other/a.txt"):
             with self.assertRaises(Blocked, msg=dest):
                 dbx.upload(Path(__file__), dest)
+
+    def test_assets_can_be_read_but_never_changed(self):
+        fake = FakeDropbox(files={"/Assets/Intro.wav": b"intro"}, folders=("/Assets",))
+        dbx = self.connect(fake)
+        with mock.patch.object(cloud_run.requests, "post", fake.post):
+            dbx.download("/Assets/Intro.wav", Path(self.tmp_file()))
+        for action in (lambda: dbx.upload(Path(__file__), "/Assets/Intro.wav"),
+                       lambda: dbx.upload(Path(__file__), "/Assets/new.wav"),
+                       lambda: dbx.call("files/create_folder_v2", {"path": "/Assets/x"}),
+                       lambda: dbx.move("/Assets/Intro.wav", "/Processed/Intro.wav"),
+                       lambda: dbx.move("/Inbox/a.wav", "/Assets/a.wav")):
+            with self.assertRaises(Blocked):
+                action()
+        self.assertEqual(fake.files["/assets/intro.wav"][1], b"intro")
+
+    def tmp_file(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        return Path(d.name) / "f"
+
+    def test_fetch_assets_finds_intro_and_outro_by_name(self):
+        fake = FakeDropbox(files={"/Assets/Assembly Podcast Intro.wav": b"i", "/Assets/Assembly Podcast Outro.wav": b"o",
+                                  "/Assets/notes.txt": b"n"}, folders=("/Assets",))
+        dbx = self.connect(fake)
+        dest = self.tmp_file().parent / "assets"
+        with mock.patch.object(cloud_run.requests, "post", fake.post):
+            intro, outro = cloud_run.fetch_assets(dbx, dest)
+        self.assertEqual((intro.read_bytes(), outro.read_bytes()), (b"i", b"o"))
+
+    def test_missing_assets_folder_is_not_created(self):
+        fake = FakeDropbox(folders=())
+        dbx = self.connect(fake)
+        with mock.patch.object(cloud_run.requests, "post", fake.post):
+            self.assertEqual(cloud_run.fetch_assets(dbx, self.tmp_file()), (None, None))
+        self.assertNotIn("files/create_folder_v2", [e for e, _ in fake.requests])
 
     def test_upload_never_overwrites(self):
         fake = FakeDropbox(files={"/Done/a/a.txt": b"old"})

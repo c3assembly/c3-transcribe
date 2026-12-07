@@ -10,6 +10,8 @@ Shared folder "2026"                        python cloud_run.py
   (read only: never changed)                  downloads a copy, shrinks it to mono audio
                                               transcribes and merges (process.py)
 App folder (ours)                  ◄─write─   results to /Done/<campus>/<name>/
+  /Assets (intro, outro)           ──read─►   the session reviews unsure spots and finds the message
+                                              episode: intro + message + outro (episode.py)
                                               a small note in /Processed so it's done once
 ```
 
@@ -39,7 +41,8 @@ Results go inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`.
 | Folder | What's in it |
 |---|---|
 | `Inbox/` | Optional: drop a recording here by hand and the next run picks it up |
-| `Done/<campus>/<name>/` | Results: `.combined.*.txt` transcript and `.srt` captions (and `<name>.review.md` when the AI review is on) |
+| `Assets/` | **You put the intro and outro here** (any audio file with "intro" or "outro" in its name). Read only: the run never changes it |
+| `Done/<campus>/<name>/` | Results: `.combined.*.txt` transcript and `.srt` captions, `<name>.review.md` when the AI review is on, and the episode: `<name>.episode.mp3`, `.episode.srt` (for Spotify) and `.episode.txt` (title, description, where it was cut) |
 | `Processed/` | One small `<campus> - <file> [id].json` note per shared-folder recording that's done, so it isn't done twice. Hand-dropped Inbox recordings move here too |
 | `Failed/` | The same for recordings that failed, with a `.log` saying why. To try again, delete the `.json` note from `Failed/` (Inbox files: move back to `Inbox/`) |
 
@@ -51,7 +54,7 @@ The code only allows these actions, and it checks every request to Dropbox, so a
 
 - **Never deletes anything.** Deleting isn't one of the allowed actions.
 - **The shared folder is read only:** the only actions that can name it are "list" and "download a copy".
-- **In its own folder, only touches `Inbox/`, `Done/`, `Processed/` and `Failed/`.**
+- **In its own folder, only touches `Inbox/`, `Done/`, `Processed/`, `Failed/` and `Assets/`.** `Assets/` is read only: nothing is created, added or moved there.
 - **Only adds results to `Done/` and `Failed/`** (plus the small `.json` notes in `Processed/`).
 - **Only moves a recording from `Inbox/` to `Processed/` or `Failed/`.**
 - **Never overwrites a file.** If the name is taken, the new file gets a number.
@@ -106,7 +109,11 @@ Claude can create it from Claude Code. The plan is:
 - **Name:** C3 weekly transcription
 - **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
 - **Repo:** `marchji2415/c3-transcribe`
-- **Instructions:** run `python cloud_run.py --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`, then report what was done or what failed. Don't change code or commit.
+- **Instructions:**
+  1. Run `python cloud_run.py --agent-review --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`.
+  2. It lists files to read (review batches and `sermon.md`, the message finder). Read each one and write ONLY the JSON answer to the file it names.
+  3. Run `python cloud_run.py --finish-review`. If it lists problems with an answer, fix that answer and run it again.
+  4. Report what was done or what failed. Don't change code or commit.
 
 ### 5. Test
 
@@ -121,6 +128,6 @@ Then try a full service.
 - **It's a preview feature.** Limits such as the maximum run time aren't published, so the first full-service test is what tells us it fits.
 - **It belongs to one person's Claude account.** If that person leaves, it stops. Set it up from a shared production account if possible.
 - **It can occasionally pause** to ask permission for an unusual action. The run's page on claude.ai shows this.
-- **AI review is off for now.** Without `ANTHROPIC_API_KEY` the agent skips it and delivers the transcripts and captions (`.combined.*` is the best version). Add the key later to turn it on.
-- **Cost:** each run uses a little of the Team plan, plus about $0.25 per service in transcription costs (about $0.30 more with the AI review). Deepgram's share comes from the free credit.
+- **AI review and message finder run in the session** (`--agent-review`), so no `ANTHROPIC_API_KEY` is needed. Without `--agent-review` and without the key, the run skips the review, and the episode is the whole service (dead air trimmed).
+- **Cost:** each run uses a little of the Team plan, plus about $0.26 per service in transcription costs (Deepgram's $0.21 comes from the free credit). The session review, the message finder and the episode cost nothing extra.
 - **Retries:** if a run is interrupted before it finishes, the recording stays in `Inbox/` and is picked up next time. That re-transcribes it, which costs about $0.25 more.

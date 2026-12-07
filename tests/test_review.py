@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cloud_run  # noqa: E402
+import episode  # noqa: E402
 import review  # noqa: E402
 from test_cloud_run import Base, FakeDropbox  # noqa: E402
 
@@ -138,26 +139,62 @@ class AgentReviewFlowTests(Base):
 
     def test_agent_review_end_to_end(self):
         shared = {"/Midtown/Service.wav": (b"audio", "2026-12-06T10:00:00Z", "id:abc")}
-        fake = FakeDropbox(shared=shared)
+        assets = {"/Assets/Podcast Intro.wav": b"intro", "/Assets/Podcast Outro.wav": b"outro"}
+        fake = FakeDropbox(shared=shared, files=assets, folders=("/Inbox", "/Assets"))
         self.assertEqual(self.run_main(fake, "--agent-review", process=process_with_merge,
                                        has_anthropic=True), 0)
         first = fake.names("/Done")
         self.assertIn("/Done/Midtown/Service/Service.combined.nova-3+nemotron-3.5.txt", first)
         (batch,) = self.jobs.glob("*/output/Service/data/Service.review/batch_01.md")
+        sermon_task = batch.with_name("sermon.md")
+        self.assertIn("[0:00] welcome to see three church", sermon_task.read_text(encoding="utf-8"))
+        (kept,) = self.jobs.glob("*/source/original.wav")   # kept to cut the episode from
+        self.assertEqual(kept.read_bytes(), b"audio")
 
         # Before the session answers, finishing fails and uploads nothing.
         self.assertEqual(self.run_main(fake, "--finish-review"), 1)
         self.assertEqual(fake.names("/Done"), first)
-
         batch.with_name("answer_01.json").write_text(json.dumps(GOOD), encoding="utf-8")
-        self.assertEqual(self.run_main(fake, "--finish-review"), 0)
+        self.assertEqual(self.run_main(fake, "--finish-review"), 1)   # the message finder isn't answered yet
+        self.assertEqual(fake.names("/Done"), first)
+
+        built = []
+
+        def fake_build(parts, dest, title=""):
+            built.append(([p.path.name for p in parts], title))
+            dest.write_bytes(b"episode")
+        batch.with_name("sermon.json").write_text(json.dumps({"found": False, "reason": "too short to tell"}),
+                                                  encoding="utf-8")
+        with mock.patch.object(episode, "build_audio", fake_build), \
+             mock.patch.object(episode, "audio_duration", lambda p: 2.0):
+            self.assertEqual(self.run_main(fake, "--finish-review", real_episode=True), 0)
         added = sorted(set(fake.names("/Done")) - set(first))
-        self.assertEqual(added, ["/Done/Midtown/Service/Service.review.md",
+        self.assertEqual(added, ["/Done/Midtown/Service/Service.episode.mp3",
+                                 "/Done/Midtown/Service/Service.episode.srt",
+                                 "/Done/Midtown/Service/Service.episode.txt",
+                                 "/Done/Midtown/Service/Service.review.md",
                                  f"/Done/Midtown/Service/Service.reviewed.{MODEL}.srt",
                                  f"/Done/Midtown/Service/Service.reviewed.{MODEL}.txt"])
+        self.assertEqual(built, [(["intro.wav", "original.wav", "outro.wav"], "")])
+        self.assertIn("⚠", fake.files["/done/midtown/service/service.episode.txt"][1].decode("utf-8"))
         self.assertEqual(fake.shared, shared)  # the church's folder is never changed
+        self.assertEqual(fake.names("/Assets"), sorted(assets))   # nor the assets
         self.assertFalse(list(self.jobs.glob("*/job.json")))  # the job is filed under _done
+        self.assertFalse(list(self.jobs.glob("_done/*/source")))  # and the big original is deleted
         self.assertEqual(self.run_main(fake, "--finish-review"), 0)  # nothing left: a no-op
+
+    def test_bad_sermon_answer_blocks_until_fixed(self):
+        fake = FakeDropbox(shared={"/Midtown/Service.wav": (b"audio", "2026-12-06T10:00:00Z", "id:abc")})
+        self.run_main(fake, "--agent-review", process=process_with_merge)
+        (batch,) = self.jobs.glob("*/output/Service/data/Service.review/batch_01.md")
+        batch.with_name("answer_01.json").write_text(json.dumps(GOOD), encoding="utf-8")
+        bad = {"found": True, "start_time": "0:01", "start_words": "words nobody said", "end_time": "0:15",
+               "end_words": "pray together amen", "title": "t", "description": "d", "reason": "r"}
+        batch.with_name("sermon.json").write_text(json.dumps(bad), encoding="utf-8")
+        first = fake.names("/Done")
+        self.assertEqual(self.run_main(fake, "--finish-review"), 1)
+        self.assertEqual(fake.names("/Done"), first)
+        self.assertTrue(list(self.jobs.glob("*/job.json")))   # still waiting, can be fixed and run again
 
     def test_agent_review_never_calls_the_api(self):
         seen = []

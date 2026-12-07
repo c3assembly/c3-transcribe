@@ -1,10 +1,12 @@
-# Where we are (paused 2026-12-06)
+# Where we are (updated 2026-12-06)
 
 **Speech-to-text change (2026-12-05):** Groq is dropped (we can't pay for it). The second engine now runs through **OpenRouter**. A new benchmark found Whisper through OpenRouter less accurate than on Groq, and **NVIDIA Nemotron 3.5** more accurate than anything else we've tested. So the pipeline now uses **Deepgram + Nemotron**: same accuracy as before, about 40% fewer unsure spots, about 5¢ more per hour of audio. Numbers: [results.md](results.md).
 
 **The whole flow works in the cloud (2026-12-05).** A one-time cloud task found a WAV uploaded to a test folder, shrank it, transcribed it and saved the results to `Done/Midtown/<name>/`, in about 4 minutes and $0.22. Nothing needs installing at the church: the cloud run reads recordings straight from the shared folder (read only). What's left is in **Next** below.
 
 **AI review without the API key (built 2026-12-06, not live yet).** The cloud Claude session can now do the review itself, so it costs nothing beyond the Claude plan. On the 48-minute 2nd Service it checked 69 unsure spots: fixed 14, confirmed 33, left 22 for a person (about 4 minutes of listening). The scheduled task doesn't use it yet; see **Next**.
+
+**Finished episode (built 2026-12-06, not live yet).** The run can now make the podcast episode itself: intro + only the message + outro, levelled, with Spotify captions, a title and a description. The cloud session finds where the message starts and ends; if it's unsure, the episode safely falls back to the whole service. How it works and test results: [episode-method.md](episode-method.md).
 
 **Cost:** about $0.05 per service in cash right now (Nemotron), because Deepgram's $0.21 comes out of the $200 credit. That's about $0.26 per service once the credit runs out. The breakdown is on the team board.
 
@@ -48,36 +50,37 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 
 ## Next (in order)
 
-1. **Turn on the session review in the test task.** Change the instructions of "C3 transcription (test, one-time)" to run `python cloud_run.py --agent-review ...`, answer each batch file it lists, then run `python cloud_run.py --finish-review`.
-2. **Retest the review** with a fresh upload to the test folder's `Midtown/` (already-done recordings are skipped). Skim `review.md` and the `.reviewed` transcript.
-3. **Spotify-ready subtitles from the pipeline.** Optionally write an `.srt` without speaker labels automatically (done by hand for Ps Katie so far).
-4. **Decide what trim should cut.** Ps Katie lost 79 s from the end; the other services lost nothing because the sound runs from start to end (music, countdown, chatter). Agree on what the episode should start and end with (for example, the first spoken words or the start of the sermon). Also, don't upload a "trimmed" copy when nothing was cut.
-5. **Point it at the real folder.**
+1. **Upload the intro and outro to Dropbox:** **C3 Assembly → Apps → PODCAST AUTOMATION TEST → Assets** (create the `Assets` folder). Any audio file with "intro" or "outro" in its name is used, for example `Assembly Podcast Intro.wav` and `Assembly Podcast Outro.wav`. The run only reads that folder.
+2. **Turn on the session review in the test task.** Change the instructions of "C3 transcription (test, one-time)" to run `python cloud_run.py --agent-review ...`, answer **every** file it lists (the review batches and the message finder, `sermon.md`), then run `python cloud_run.py --finish-review`.
+3. **Retest** with a fresh upload to the test folder's `Midtown/` (already-done recordings are skipped). Listen to the start and end of `<name>.episode.mp3` and read `<name>.episode.txt`.
+4. **Point it at the real folder.**
    - Make a **view-only** link to the shared "2026" folder and put it in `SOURCE_LINK`. The current link is public and can edit.
    - Pick a start date (`--since`) and confirm the campuses (`--folders Midtown,Hamilton,Etobicoke`).
-6. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
+5. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `marchji2415/c3-transcribe`
    - **Model:** Sonnet 5.5
-   - **Instructions:** run `python cloud_run.py --agent-review`, answer the review batches, run `python cloud_run.py --finish-review`, report what was done or failed, and don't change code or commit.
+   - **Instructions:** run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
+6. **A short weekly message** (email or Slack) saying what's ready and flagging any ⚠, so nobody has to check Dropbox.
+7. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
+8. Small: don't upload a "trimmed" copy when trim cut nothing.
 
-## Idea: finished episode with a standard intro (not built)
+## The finished episode (built 2026-12-06)
 
-Today the run delivers **text only** (transcripts and captions). Someone still cuts the episode, adds the intro and publishes it by hand. The same cloud run could also make the finished audio:
+The run now makes the podcast episode, not just text:
 
 ```
-trim start/end  →  intro + service + outro joined  →  loudness levelled  →  captions shifted to match
+find the message (cloud session)  →  intro + message + outro  →  each levelled to -16 LUFS  →  captions shifted to match
 ```
 
-- **How:** ffmpeg, which is already in the cloud setup. It's free and takes seconds.
-- **Captions:** shifted by the intro's length, so they line up with the final file.
-- **Intro and outro files:** kept in a new Dropbox `Assets/` folder, not in GitHub. The safety guard would allow reading from it but never changing it.
-- **Audio quality:** the episode would be made from the original recording in the shared folder, not from the speech-only copy (mono, 64k), which is fine for transcribing but not for publishing.
-- **Publishing stays manual** at first. The finished episode lands in `Done/`, the team listens and approves, then uploads it. Uploading straight to the podcast host could come later.
-- **Still to decide:**
-  - Is it the same intro every week, or does it change by series or speaker?
-  - Is the output audio only? A video version would be a separate, bigger job.
+- **Where the cut goes:** the session reads the transcript as a timeline (`sermon.md`) and answers with the first and last words of the message. **Start:** where the teaching begins, after worship, welcomes, greetings, announcements and the opening prayer. **End:** after the response or salvation prayer, before communion instructions, announcements and closing worship. The code finds those exact words in the transcript and cuts in the pause before or after them, so it can't cut mid-word.
+- **Nobody has to watch it.** If there's no answer, the words can't be found, or the result doesn't look like a sermon (under 20 or over 70 minutes, or starting in the second half), the episode is the whole service with dead air trimmed, and `episode.txt` starts with ⚠ and says why. A badly formatted answer is reported to the session to fix before anything is uploaded.
+- **Delivered to `Done/<campus>/<name>/`:** `<name>.episode.mp3` (160k stereo, title tag set), `<name>.episode.srt` (no speaker labels, ready for Spotify's "Upload transcript"), `<name>.episode.txt` (title, series, speaker, description, where it was cut and why).
+- **Audio quality:** cut from the original recording, which the review job keeps until `--finish-review` and then deletes.
+- **Without `--agent-review`** (API review or no review) the episode is still made, as the whole service.
+- **Tested 2026-12-06 on four differently shaped recordings** (guest speaker, story-led message, men's event, recording cut off mid-message): every cut landed between the right words, and the cut-off one safely fell back to the whole recording. Details: [episode-method.md](episode-method.md).
+- **Still to decide:** the same intro every week, or by series or speaker? A video version would be a separate, bigger job.
 
 ## Open questions
 

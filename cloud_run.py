@@ -5,8 +5,17 @@ Usage:
     python cloud_run.py --check          only check the connections and list what's new
     python cloud_run.py --dry-run        show what would happen without changing anything
     python cloud_run.py --since 2026-12-06 --folders Midtown,Hamilton,Etobicoke --max 2
-    python cloud_run.py --agent-review   ... and leave the AI review to the Claude session running this
-    python cloud_run.py --finish-review  check that session's answers and upload the reviewed files
+    python cloud_run.py --agent-review   ... and leave the AI review and the message finder to the Claude session
+    python cloud_run.py --finish-review  check that session's answers, make the episode, upload the new files
+
+The podcast episode (episode.py): intro + the message (sermon) + outro, levelled, with captions.
+  - The intro and outro come from the app's /Assets folder: any audio file with "intro" or "outro" in its
+    name. Read only. Without them the episode is just the message.
+  - With --agent-review the session also reads sermon.md (the transcript as a timeline) and writes
+    sermon.json: where the message starts and ends. The episode is made at --finish-review and cut
+    from the original recording, which is kept in the review job until then.
+  - Without --agent-review, or if the answer doesn't look right, the episode is the whole service with
+    dead air trimmed, and <name>.episode.txt says why. Nobody has to check it for the run to work.
 
 AI review, two ways:
   - ANTHROPIC_API_KEY set (and no --agent-review): process.py reviews through the API (about $0.30 per service).
@@ -28,6 +37,8 @@ Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/
     /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt), the trimmed audio
                             (<name>.trimmed.mp3, dead air cut from start and end) with matching
                             captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut;
+                            the episode (<name>.episode.mp3/.srt/.txt: audio, captions for Spotify,
+                            title, description and where it was cut);
                             <name>.review.md and .reviewed.* if the AI review is on. If that folder already exists, the results go
                             to "<name> (2)/" and so on. Nothing is overwritten.
     /Processed/             recordings from /Inbox once done, plus one small "<campus> - <file>
@@ -38,8 +49,9 @@ Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/
 Safety guard (the Dropbox class enforces it on every request, so a bug can't get around it):
     - never deletes: only list, read, download, upload, create folder and move are allowed
     - the shared folder: only listing and downloading (no write action can take a shared link)
-    - in the app folder, only touches /Inbox, /Done, /Processed and /Failed
-    - downloads only from /Inbox; uploads only into /Done and /Failed (plus .json notes in /Processed)
+    - in the app folder, only touches /Inbox, /Done, /Processed, /Failed and (read only) /Assets
+    - downloads only from /Inbox and /Assets; uploads only into /Done and /Failed (plus .json notes in
+      /Processed); never creates, uploads to or moves anything in /Assets
     - moves only a file from /Inbox to /Processed or /Failed
     - uploads never overwrite: an existing file is kept and the new one is renamed
 
@@ -61,6 +73,7 @@ from pathlib import Path
 
 import requests
 
+import episode
 import review
 import trim
 from common import SCRIPT_DIR, load_key, recording_dir
@@ -72,11 +85,12 @@ PROCESS_TIMEOUT = 90 * 60
 SHRINK_TIMEOUT = 30 * 60
 MAX_UPLOAD = 145_000_000  # single-request Dropbox uploads stop at 150 MB
 REVIEW_JOBS = SCRIPT_DIR / "review_jobs"  # local only: recordings waiting for the session's review
+ASSETS = "/Assets"  # intro and outro audio, read only
 NOTE_ID = re.compile(r"\[([A-Za-z0-9_-]+)\]\.json$")
 
 # --- Safety guard -------------------------------------------------------------------------------
 
-FOLDERS = ("/inbox", "/done", "/processed", "/failed")
+FOLDERS = ("/inbox", "/done", "/processed", "/failed", "/assets")  # /assets: read only (intro, outro)
 READ_ENDPOINTS = {"files/list_folder", "files/list_folder/continue", "files/get_metadata"}
 WRITE_ENDPOINTS = {"files/create_folder_v2", "files/move_v2"}  # upload/download use their own methods
 SHARED_LINK_ENDPOINTS = {"files/list_folder"}  # the only request that may name the shared folder
@@ -146,6 +160,8 @@ class Dropbox:
             check_move(args["from_path"], args["to_path"])
         elif "path" in args:
             check_path(args["path"])
+            if endpoint in WRITE_ENDPOINTS and _top(args["path"]) == "/assets":
+                raise Blocked("/Assets is read only")
         if self.dry_run and endpoint in WRITE_ENDPOINTS:
             print(f"    [dry run] would {endpoint.split('/')[1]}: {args}")
             return {}
@@ -194,7 +210,7 @@ class Dropbox:
                     f.write(chunk)
 
     def download(self, path: str, dest: Path) -> None:
-        check_path(path, ("/inbox",))
+        check_path(path, ("/inbox", "/assets"))
         # json.dumps escapes non-ASCII, which the Dropbox-API-Arg header requires.
         self._stream_to(f"{CONTENT}/files/download",
                         {**self.auth, "Dropbox-API-Arg": json.dumps({"path": path})}, dest, path)
@@ -307,6 +323,43 @@ def make_trim(audio: Path, out: Path, source: Path) -> str:
         return " (trim skipped, see log)"
 
 
+def fetch_assets(dbx: Dropbox, dest: Path) -> tuple[Path | None, Path | None]:
+    """Download the intro and outro from /Assets (any audio file with "intro" / "outro" in its name).
+
+    Read only: a missing /Assets folder isn't created, it just means no intro or outro.
+    """
+    try:
+        entries = dbx._list({"path": ASSETS})
+    except RuntimeError as e:
+        if "not_found" in str(e):
+            return None, None
+        raise
+    audio = sorted((e for e in entries if e[".tag"] == "file" and Path(e["name"]).suffix.lower() in AUDIO),
+                   key=lambda e: e["name"].lower())
+    found = []
+    for kind in ("intro", "outro"):
+        match = next((e for e in audio if kind in e["name"].lower()), None)
+        if match is None:
+            found.append(None)
+            continue
+        dest.mkdir(parents=True, exist_ok=True)
+        local = dest / f"{kind}{Path(match['name']).suffix.lower()}"
+        if not local.exists():
+            dbx.download(f"{ASSETS}/{match['name']}", local)
+        found.append(local)
+    return found[0], found[1]
+
+
+def make_episode(dbx: Dropbox, audio: Path, out: Path, source: Path, work: Path) -> str:
+    """Intro + message + outro (episode.py). A problem here never fails the transcript."""
+    try:
+        intro, outro = fetch_assets(dbx, work / "assets")
+        return "; " + episode.run(audio, out, source, intro, outro)
+    except (SystemExit, Exception) as e:
+        print(f"Episode skipped: {e}", flush=True)
+        return " (episode skipped, see log)"
+
+
 def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool, agent: bool = False) -> str:
     # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
     results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
@@ -324,8 +377,12 @@ def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bo
 
 # --- AI review by the Claude session running this script (--agent-review) --------------------------
 
-def save_review_job(audio: Path, out: Path, folder: str) -> str:
-    """Keep what the review needs (not the audio) and write its batch files. Never fails the recording."""
+def save_review_job(audio: Path, out: Path, folder: str, source: Path) -> str:
+    """Keep what the review and the episode need and write the session's tasks. Never fails the recording.
+
+    The original recording is moved into the job (the episode is cut from it once the session has
+    said where the message is) and deleted when the job is finished.
+    """
     try:
         job = REVIEW_JOBS / re.sub(r'[\\/:*?"<>|]+', " - ", folder.strip("/"))
         if job.exists():
@@ -333,10 +390,15 @@ def save_review_job(audio: Path, out: Path, folder: str) -> str:
         rec = recording_dir(out, audio.stem)
         uploaded = sorted(p.name for p in rec.iterdir() if p.is_file())
         shutil.copytree(rec, job / "output" / audio.stem, ignore=shutil.ignore_patterns("*.mp3", "*.wav"))
-        (job / "job.json").write_text(json.dumps({"audio": audio.name, "folder": folder, "uploaded": uploaded},
+        kept = job / "source" / f"original{source.suffix.lower()}"
+        kept.parent.mkdir()
+        shutil.move(str(source), str(kept))
+        (job / "job.json").write_text(json.dumps({"audio": audio.name, "folder": folder, "uploaded": uploaded,
+                                                  "source": kept.relative_to(job).as_posix()},
                                                  indent=1), encoding="utf-8")
         pairs = review.export(Path(audio.name), job / "output")
-        return f" (AI review: {len(pairs)} batch(es) waiting for this session)"
+        episode.export(Path(audio.name), job / "output")
+        return f" (AI review: {len(pairs)} batch(es) and the message finder waiting for this session)"
     except (SystemExit, Exception) as e:
         print(f"Review job not saved: {e}", flush=True)
         return " (AI review job not saved, see log)"
@@ -351,41 +413,49 @@ def print_review_todo() -> None:
     if not jobs:
         return
     print("\n=== AI review for this session ===")
-    print("For each batch file below: read it and write ONLY the JSON answer to the answer file it names.\n"
+    print("For each file below: read it and write ONLY the JSON answer to the answer file it names.\n"
           "Then run: python cloud_run.py --finish-review")
     for job, info in jobs:
         folder = review.session_dir(Path(info["audio"]), job / "output")
         batches = sorted(folder.glob("batch_*.md"))
-        print(f"{info['folder']}: {len(batches)} batch(es)")
-        for b in batches:
-            answer = folder / b.name.replace("batch_", "answer_").replace(".md", ".json")
-            print(f"  read  {b}\n  write {answer}" + ("   (already written)" if answer.exists() else ""))
+        print(f"{info['folder']}: {len(batches)} review batch(es) and the message finder")
+        tasks = [(b, folder / b.name.replace("batch_", "answer_").replace(".md", ".json")) for b in batches]
+        tasks.append(episode.task_paths(Path(info["audio"]), job / "output"))
+        for task, answer in tasks:
+            print(f"  read  {task}\n  write {answer}" + ("   (already written)" if answer.exists() else ""))
 
 
 def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str]]:
     summary = []
     for job, info in pending_jobs():
         audio, out = Path(info["audio"]), job / "output"
+        problems = episode.answer_problems(audio, out)   # checked first: nothing is applied unless all are fine
         try:
-            report, problems = review.import_answers(audio, out)
+            report, review_problems = review.import_answers(audio, out) if not problems else (None, [])
         except (SystemExit, Exception) as e:
-            report, problems = None, [str(e)]
+            report, review_problems = None, [str(e)]
+        problems += review_problems
         if problems:
             summary.append((info["folder"], False, "answers need fixing, nothing uploaded:\n    - "
                             + "\n    - ".join(problems)))
             continue
+        source = job / info["source"] if info.get("source") else None
+        made = (make_episode(dbx, audio, out, source, job) if source and source.exists()
+                else " (episode skipped: the original recording wasn't kept)")
         rec = recording_dir(out, audio.stem)
         new = sorted(p for p in rec.iterdir() if p.is_file() and p.name not in info["uploaded"])
         for f in new:
             dbx.upload(f, f"{info['folder']}/{f.name}")
         first = report.read_text(encoding="utf-8").splitlines()[2] if report else ""
         if not dbx.dry_run:
+            for kept in ("source", "assets"):   # the big audio files aren't needed any more
+                shutil.rmtree(job / kept, ignore_errors=True)
             done = REVIEW_JOBS / "_done" / job.name
             if done.exists():
                 shutil.rmtree(done)
             done.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(job), str(done))
-        summary.append((info["folder"], True, f"{len(new)} reviewed file(s) uploaded. {first}"))
+        summary.append((info["folder"], True, f"{len(new)} file(s) uploaded{made}. {first}"))
     return summary
 
 
@@ -402,10 +472,12 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool, agent: bo
         dbx.move(entry["path_display"], f"/Failed/{name}")
         return False, log.splitlines()[-1] if log else "process.py failed"
     trimmed = make_trim(audio, out, audio)
+    if not agent:   # with --agent-review the episode is made once the session has found the message
+        trimmed += make_episode(dbx, audio, out, audio, work)
     folder = dbx.results_folder(audio.stem)
     msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
     if agent:
-        msg += save_review_job(audio, out, folder)
+        msg += save_review_job(audio, out, folder, audio)
     dbx.move(entry["path_display"], f"/Processed/{name}")
     return True, msg
 
@@ -432,10 +504,12 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
         dbx.upload(note_file, f"/Failed/{note_name(item)}")
         return False, log.splitlines()[-1] if log else "process.py failed"
     trimmed = make_trim(audio, out, original)
+    if not agent:   # with --agent-review the episode is made once the session has found the message
+        trimmed += make_episode(dbx, audio, out, original, work)
     folder = dbx.results_folder(audio.stem, item["campus"])
     msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
     if agent:
-        msg += save_review_job(audio, out, folder)
+        msg += save_review_job(audio, out, folder, original)
     note["results"] = folder
     note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
     dbx.upload(note_file, f"/Processed/{note_name(item)}")

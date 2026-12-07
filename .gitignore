@@ -33,3 +33,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 review_jobs/
+
+# Local-only folders: intro/outro audio (lives in Dropbox /Assets), test episodes, editor tools
+Intros and Outros/
+2026.08.16_Ps Katie/
+.serena/
