@@ -12,13 +12,15 @@ Needs OPENROUTER_API_KEY in the environment or in .env next to this script.
 Same Whisper models as transcribe_groq.py, reached through OpenRouter, which picks the provider
 (DeepInfra, Groq, Prime Intellect...). OpenRouter caps uploads at 25 MB and gives each request
 60 s, so long audio is split into overlapping 5-minute chunks; timestamps are shifted back to the
-original timeline and the overlap is de-duplicated at its midpoint.
+original timeline and the overlap is de-duplicated at its midpoint. Up to PARALLEL (4) chunks are sent
+at once, which only shortens the wait: the chunks, the results and the cost are the same.
 """
 
 import argparse
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -28,6 +30,7 @@ from common import (DEFAULT_OUT, PRICES_PER_HOUR, audio_duration, captions_from_
 from transcribe_groq import CHUNK_SECONDS, OVERLAP_SECONDS, merge_chunks
 
 API_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
+PARALLEL = 4   # chunks in flight at once; rate limits (429) are retried as before
 
 
 def transcribe_chunk(key: str, path: Path, model: str, prompt: str | None) -> dict:
@@ -60,6 +63,39 @@ def transcribe_chunk(key: str, path: Path, model: str, prompt: str | None) -> di
         body["generation_id"] = r.headers.get("x-generation-id")
         return body
     sys.exit("OpenRouter: too many retries")
+
+
+def transcribe_chunks(key: str, audio: Path, model: str, prompt: str | None, starts: list[float],
+                      total: float) -> tuple[list[dict], float]:
+    """Send the chunks PARALLEL at a time. Same chunks, same requests, same cost; only the waiting overlaps.
+
+    Returns the responses in timeline order (as merge_chunks expects) and the total cost. If any chunk
+    fails, the error stops the run as before, and chunks not yet started are cancelled.
+    """
+    def one(i: int, start: float) -> tuple[dict, float]:
+        length = min(CHUNK_SECONDS + OVERLAP_SECONDS, total - start)
+        chunk = to_mono_flac(audio, start=start, length=length)   # a unique temp file per chunk
+        print(f"Chunk {i + 1}/{len(starts)}: {start:.0f}s-{start + length:.0f}s "
+              f"({chunk.stat().st_size / 1e6:.1f} MB) -> OpenRouter {model}", flush=True)
+        try:
+            data = transcribe_chunk(key, chunk, model, prompt)
+        finally:
+            chunk.unlink(missing_ok=True)
+        # OpenRouter reports the real charge; fall back to the list price if it doesn't
+        usage = data.get("usage") or {}
+        cost = usage["cost"] if usage.get("cost") is not None else \
+            length / 3600 * PRICES_PER_HOUR.get(("openrouter", model), 0.0)
+        return {"offset": start, "response": data}, cost
+
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        futures = [ex.submit(one, i, start) for i, start in enumerate(starts)]
+        try:
+            done = [f.result() for f in futures]   # in submission order = timeline order
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
+    return [raw for raw, _ in done], sum(c for _, c in done)
 
 
 def build_result(raws, audio, model, total, elapsed, cost) -> dict:
@@ -108,23 +144,8 @@ def main():
     while starts[-1] + CHUNK_SECONDS < total:
         starts.append(starts[-1] + CHUNK_SECONDS)
 
-    raws, cost = [], 0.0
     t0 = time.time()
-    for i, start in enumerate(starts):
-        length = min(CHUNK_SECONDS + OVERLAP_SECONDS, total - start)
-        chunk = to_mono_flac(args.audio, start=start, length=length)
-        print(f"Chunk {i + 1}/{len(starts)}: {start:.0f}s-{start + length:.0f}s "
-              f"({chunk.stat().st_size / 1e6:.1f} MB) -> OpenRouter {args.model}")
-        try:
-            data = transcribe_chunk(key, chunk, args.model, prompt)
-        finally:
-            chunk.unlink(missing_ok=True)
-        raws.append({"offset": start, "response": data})
-        # OpenRouter reports the real charge; fall back to the list price if it doesn't
-        usage = data.get("usage") or {}
-        cost += usage["cost"] if usage.get("cost") is not None else \
-            length / 3600 * PRICES_PER_HOUR.get(("openrouter", args.model), 0.0)
-
+    raws, cost = transcribe_chunks(key, args.audio, args.model, prompt, starts, total)
     result = build_result(raws, args.audio, args.model, total, time.time() - t0, cost)
     write_outputs(result, args.audio, args.out, raws)
 

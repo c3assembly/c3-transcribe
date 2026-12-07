@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 # Windows consoles default to cp1252, which can't print characters like "→" used in the reports.
@@ -60,6 +62,16 @@ def to_mono_flac(path: Path, start: float | None = None, length: float | None = 
     cmd += ["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "flac", str(out)]
     subprocess.run(cmd, check=True)
     return out
+
+
+@contextmanager
+def timed(label: str):
+    """Print how long a step took, e.g. "[time] shrink: 12.3 s" (also when it fails)."""
+    t0 = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f"[time] {label}: {time.monotonic() - t0:.1f} s", flush=True)
 
 
 def ts(seconds: float) -> str:

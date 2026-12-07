@@ -111,6 +111,7 @@ Claude can create it from Claude Code. The plan is:
 - **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
 - **Repo:** `marchji2415/c3-transcribe`
 - **Instructions:**
+  0. Give every `python cloud_run.py` command a 10-minute timeout (600000 ms). The default 2 minutes is too short: in the Dec 7 test `--finish-review` took about 2¾ minutes.
   1. Run `python cloud_run.py --agent-review --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`.
   2. It lists files to read (review batches and `sermon.md`, the message finder). Read each one and write ONLY the JSON answer to the file it names.
   3. Run `python cloud_run.py --finish-review`. If it lists problems with an answer, fix that answer and run it again.
@@ -146,7 +147,8 @@ C3 podcast, Sun 14 Dec 2026
 
 ## Things to know
 
-- **It's a preview feature.** Limits such as the maximum run time aren't published, so the first full-service test is what tells us it fits.
+- **It's a preview feature.** Limits such as the maximum run time aren't published. The Dec 7 test (a 29-minute recording, start to finish) took about 7 minutes, well inside what a run allows.
+- **Run times are in the log.** Every step prints a `[time] <step>: <seconds> s` line (download, shrink, transcribe, merge, trim, episode, upload), so a slow run shows where the time went.
 - **It belongs to one person's Claude account.** If that person leaves, it stops. Set it up from a shared production account if possible.
 - **It can occasionally pause** to ask permission for an unusual action. The run's page on claude.ai shows this.
 - **AI review and message finder run in the session** (`--agent-review`), so no `ANTHROPIC_API_KEY` is needed. Without `--agent-review` and without the key, the run skips the review, and the episode is the whole service (dead air trimmed).

@@ -20,12 +20,13 @@ Exit code 0 = transcripts ready (even if the review was skipped), 1 = transcript
 import argparse
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import merge
 import review
-from common import DEFAULT_OUT, SCRIPT_DIR, data_dir
+from common import DEFAULT_OUT, SCRIPT_DIR, data_dir, timed
 
 TRANSCRIBE = [("deepgram.nova-3", ["transcribe_deepgram.py"]),
               (f"openrouter.{merge.SECOND}", ["transcribe_openrouter.py", "--model", f"nvidia/{merge.SECOND}"])]
@@ -34,10 +35,11 @@ TRANSCRIBE = [("deepgram.nova-3", ["transcribe_deepgram.py"]),
 def transcribe(audio: Path, out: Path, tag: str, cmd: list[str], redo: bool) -> tuple[str, bool, str]:
     if not redo and (data_dir(out, audio.stem) / f"{audio.stem}.{tag}.norm.json").exists():
         return tag, True, "already done"
+    t0 = time.monotonic()
     r = subprocess.run([sys.executable, str(SCRIPT_DIR / cmd[0]), str(audio), *cmd[1:], "--out", str(out)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     tail = (r.stdout + r.stderr).strip().splitlines()
-    return tag, r.returncode == 0, (tail[-1] if tail else "")
+    return tag, r.returncode == 0, (tail[-1] if tail else "") + f" [{time.monotonic() - t0:.1f} s]"
 
 
 def main():
@@ -59,7 +61,8 @@ def main():
         sys.exit("Transcription failed. Fix the error above and run again; finished parts are kept.")
 
     print("2/3 Merging...")
-    merge.run(args.audio, args.out)
+    with timed("merge"):
+        merge.run(args.audio, args.out)
 
     if args.no_review:
         print("3/3 Review skipped (--no-review).")

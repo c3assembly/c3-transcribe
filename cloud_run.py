@@ -77,7 +77,7 @@ import episode
 import review
 import slack_message
 import trim
-from common import SCRIPT_DIR, load_key, recording_dir
+from common import SCRIPT_DIR, load_key, recording_dir, timed
 
 API = "https://api.dropboxapi.com/2"
 CONTENT = "https://content.dropboxapi.com/2"
@@ -432,7 +432,8 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str, dict | None]]:
         audio, out = Path(info["audio"]), job / "output"
         problems = episode.answer_problems(audio, out)   # checked first: nothing is applied unless all are fine
         try:
-            report, review_problems = review.import_answers(audio, out) if not problems else (None, [])
+            with timed("apply review answers"):
+                report, review_problems = review.import_answers(audio, out) if not problems else (None, [])
         except (SystemExit, Exception) as e:
             report, review_problems = None, [str(e)]
         problems += review_problems
@@ -441,12 +442,14 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str, dict | None]]:
                             + "\n    - ".join(problems), None))
             continue
         source = job / info["source"] if info.get("source") else None
-        made = (make_episode(dbx, audio, out, source, job) if source and source.exists()
-                else " (episode skipped: the original recording wasn't kept)")
+        with timed("episode"):
+            made = (make_episode(dbx, audio, out, source, job) if source and source.exists()
+                    else " (episode skipped: the original recording wasn't kept)")
         rec = recording_dir(out, audio.stem)
         new = sorted(p for p in rec.iterdir() if p.is_file() and p.name not in info["uploaded"])
-        for f in new:
-            dbx.upload(f, f"{info['folder']}/{f.name}")
+        with timed("upload"):
+            for f in new:
+                dbx.upload(f, f"{info['folder']}/{f.name}")
         first = report.read_text(encoding="utf-8").splitlines()[2] if report else ""
         brief = slack_message.episode_brief(rec, audio.stem, info["folder"])   # before the job is moved away
         if not dbx.dry_run:
@@ -466,19 +469,24 @@ def process_inbox(dbx: Dropbox, entry: dict, work: Path, review: bool,
     name = entry["name"]
     audio = work / name
     print(f"\n=== Inbox: {name} ({entry['size'] / 1e6:.0f} MB) ===", flush=True)
-    dbx.download(entry["path_lower"], audio)
-    ok, log, out = run_process(audio, work, review)
+    with timed("download"):
+        dbx.download(entry["path_lower"], audio)
+    with timed("transcribe + merge (process.py)"):
+        ok, log, out = run_process(audio, work, review)
     if not ok:
         log_file = work / f"{name}.log"
         log_file.write_text(log, encoding="utf-8")
         dbx.upload(log_file, f"/Failed/{name}.log")
         dbx.move(entry["path_display"], f"/Failed/{name}")
         return False, (log.splitlines()[-1] if log else "process.py failed"), None
-    trimmed = make_trim(audio, out, audio)
+    with timed("trim"):
+        trimmed = make_trim(audio, out, audio)
     if not agent:   # with --agent-review the episode is made once the session has found the message
-        trimmed += make_episode(dbx, audio, out, audio, work)
+        with timed("episode"):
+            trimmed += make_episode(dbx, audio, out, audio, work)
     folder = dbx.results_folder(audio.stem)
-    msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
+    with timed("upload"):
+        msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
     if agent:
         msg += save_review_job(audio, out, folder, audio)
     dbx.move(entry["path_display"], f"/Processed/{name}")
@@ -490,12 +498,15 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
     print(f"\n=== {item['path']} ({item['size'] / 1e6:.0f} MB) ===", flush=True)
     original = work / "download" / f"original{Path(item['name']).suffix.lower()}"
     original.parent.mkdir()
-    dbx.download_shared(link, item["path"], original)
+    with timed("download"):
+        dbx.download_shared(link, item["path"], original)
     audio = work / f"{Path(item['name']).stem}.mp3"
-    shrink(original, audio)  # the original is kept until the end: the trimmed episode is cut from it
+    with timed("shrink"):
+        shrink(original, audio)  # the original is kept until the end: the trimmed episode is cut from it
     print(f"Shrunk to {audio.stat().st_size / 1e6:.0f} MB", flush=True)
 
-    ok, log, out = run_process(audio, work, review)
+    with timed("transcribe + merge (process.py)"):
+        ok, log, out = run_process(audio, work, review)
     note = {"source": item["path"], "id": item["id"], "size": item["size"], "uploaded": item["uploaded"],
             "processed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "ok": ok}
     note_file = work / "note.json"
@@ -506,11 +517,14 @@ def process_shared(dbx: Dropbox, link: str, item: dict, work: Path, review: bool
         note_file.write_text(json.dumps(note, indent=1), encoding="utf-8")
         dbx.upload(note_file, f"/Failed/{note_name(item)}")
         return False, (log.splitlines()[-1] if log else "process.py failed"), None
-    trimmed = make_trim(audio, out, original)
+    with timed("trim"):
+        trimmed = make_trim(audio, out, original)
     if not agent:   # with --agent-review the episode is made once the session has found the message
-        trimmed += make_episode(dbx, audio, out, original, work)
+        with timed("episode"):
+            trimmed += make_episode(dbx, audio, out, original, work)
     folder = dbx.results_folder(audio.stem, item["campus"])
-    msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
+    with timed("upload"):
+        msg = upload_results(dbx, audio, out, folder, review, agent) + trimmed
     if agent:
         msg += save_review_job(audio, out, folder, original)
     note["results"] = folder

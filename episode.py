@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import trim
-from common import DEFAULT_OUT, audio_duration, build_srt, captions_from_words, data_dir, recording_dir
+from common import DEFAULT_OUT, audio_duration, build_srt, captions_from_words, data_dir, recording_dir, timed
 
 LUFS, PEAK, LRA = -16, -1.5, 11       # podcast loudness target
 RATE, BITRATE = 44100, "160k"
@@ -299,7 +299,8 @@ def build_audio(parts: list[Part], dest: Path, title: str = "") -> None:
     cmd, chains = ["ffmpeg", "-y", "-v", "error"], []
     for k, part in enumerate(parts):
         cmd += [*_seek(part), "-i", str(part.path)]
-        filters = [level(measure(part))]
+        with timed(f"episode: measure loudness of {part.path.name}"):
+            filters = [level(measure(part))]
         if part.fade and part.start is not None:
             filters += ["afade=t=in:d=0.3", f"afade=t=out:st={max(part.end - part.start - 1, 0):.3f}:d=1"]
         filters.append(f"aformat=sample_fmts=fltp:sample_rates={RATE}:channel_layouts=stereo")
@@ -309,7 +310,8 @@ def build_audio(parts: list[Part], dest: Path, title: str = "") -> None:
             "-c:a", "libmp3lame", "-b:a", BITRATE]
     if title:
         cmd += ["-metadata", f"title={title}"]
-    subprocess.run(cmd + [str(dest)], check=True, capture_output=True)
+    with timed("episode: level, join and encode the MP3"):
+        subprocess.run(cmd + [str(dest)], check=True, capture_output=True)
 
 
 # --- The whole step -----------------------------------------------------------------------------
