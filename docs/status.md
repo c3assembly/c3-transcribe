@@ -1,4 +1,4 @@
-# Where we are (updated 2026-12-07)
+# Where we are (updated 2026-12-10)
 
 **The whole flow worked end to end in the cloud (2026-12-07).** The test task took one new Midtown recording (`260125_0182_34`, 29.5 min) from the shared test folder and, in about 7 minutes:
 - transcribed it;
@@ -8,7 +8,13 @@
 
 Cost: about $0.16 for transcription (about $0.13 of it from the Deepgram credit, so about $0.03 cash). The review and the episode cost nothing extra. **To check:** the message ends on the recording's last line, so the recording may have been cut off. Listen to the end, and confirm the spelling "Chrissy".
 
-**Faster runs (2026-12-07).** Nemotron now transcribes 4 pieces at once instead of one after another: a 51-minute recording took 31 s instead of about 80 s, with the same pieces, results and cost. Every step now also prints how long it took. The slowest remaining step is the episode's loudness levelling (about 96 s per 51 minutes, done twice). A faster meter (`ebur128`, about 12 s) gives the same reading, but switching would change how the audio is processed, so it waits for a side-by-side listening check.
+**Faster runs (2026-12-07).** Nemotron now transcribes 4 pieces at once instead of one after another: a 51-minute recording took 31 s instead of about 80 s, with the same pieces, results and cost. Every step now also prints how long it took. The slowest remaining step is the episode's loudness levelling.
+
+**Loudness speedup tested, not switched (2026-12-10).** On 30 minutes of a Midtown recording, the current levelling took 60 s to measure and 91 s to apply. Our recordings sit about 11 dB below the target, with peaks too high to just turn them up, so ffmpeg gently evens out loud and quiet parts. Most of the time goes there, not on measuring. Two faster options:
+- **Faster meter, same levelling:** 8 s to measure instead of 60 s. It reads the same loudness, but it can't supply a small correction ffmpeg works out per recording (−0.6 to +1.3 dB on our files), so episodes come out up to about 1 dB off target. Saves about 1 minute per episode.
+- **Faster meter, turn up + limiter:** 27 s in all instead of 151 s. But loud and quiet parts are no longer evened out (loudness range 12.5 instead of 8.3), and peaks come out higher. It sounds different.
+
+Kept the current method: the run is unattended, so a minute or two doesn't matter, and even levels suit listening in a car or on earbuds. Revisit only if run time becomes a problem.
 
 **Speech-to-text change (2026-12-05):** Groq is dropped (we can't pay for it). The second engine now runs through **OpenRouter**. A new benchmark found Whisper through OpenRouter less accurate than on Groq, and **NVIDIA Nemotron 3.5** more accurate than anything else we've tested. So the pipeline now uses **Deepgram + Nemotron**: same accuracy as before, about 40% fewer unsure spots, about 5¢ more per hour of audio. Numbers: [results.md](results.md).
 
@@ -49,6 +55,7 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 - **Test task uses the session review (2026-12-07):** "C3 transcription (test, one-time)" checks first (`--check`, and stops unless exactly the expected recording is new), then runs `--agent-review`, answers every file, and runs `--finish-review`.
 - **Slack message (2026-12-07):** `slack_message.py` posts one line per episode (✅ ready, ⚠️ listen first, ❌ failed, 🔧 being fixed) through an incoming webhook. It's live in a separate test workspace.
 - **Speed (2026-12-07):** Nemotron sends up to 4 pieces at once (`transcribe_openrouter.py`), and every step logs its time (`[time] …`). 72 tests pass.
+- **No duplicate trimmed copy (2026-12-10):** when trim finds no dead air to cut, it writes only `trim.txt` (saying so) and skips the `.trimmed.mp3`/`.srt` copies, which were the same as the full recording. 74 tests pass.
 - **Subtitles for Spotify (2026-12-06):** the `.trimmed.srt` files line up with the trimmed MP3s (checked in a preview video; VLC can't show subtitles on an MP3 alone). Spotify for Creators accepts an `.srt` upload per episode (web only, Details → Upload transcript, auto-generated transcripts off). Speaker labels ("[Speaker 0]") should be removed first.
 
 ## Decided
@@ -65,19 +72,17 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 ## Next (in order)
 
 1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
-2. **Loudness speedup (optional).** Try `ebur128` measuring side by side with the current method, and compare loudness, peaks and sound before switching. It would save about 1½ minutes per episode.
-3. **Point it at the real folder.**
+2. **Point it at the real folder.**
    - Make a **view-only** link to the shared "2026" folder and put it in `SOURCE_LINK`. The current link is public and can edit.
    - Pick a start date (`--since`) and confirm the campuses (`--folders Midtown,Hamilton,Etobicoke`).
-4. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
+3. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `marchji2415/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** give every command a 10-minute timeout (600000 ms; `--finish-review` takes about 3 minutes), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
-5. **Move Slack to the main workspace.** It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
-6. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
-7. Small: don't upload a "trimmed" copy when trim cut nothing.
+4. **Move Slack to the main workspace.** It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
+5. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
 
 ## The finished episode (built 2026-12-06)
 

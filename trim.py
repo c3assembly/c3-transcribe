@@ -15,6 +15,7 @@ Writes into output/<stem>/:
     <stem>.trimmed.mp3      the trimmed audio (stereo 96k MP3, fine for listening and editing)
     <stem>.trimmed.srt      captions shifted to line up with the trimmed audio
     <stem>.trimmed.reviewed.srt   the same from the AI-reviewed transcript, once there is one
+When there is nothing to cut, only trim.txt is written (saying so): the full recording is the trimmed version.
 Free: no API calls, just ffmpeg.
 """
 
@@ -82,7 +83,11 @@ def run(audio: Path, out: Path, source: Path | None = None) -> Path:
                f"Keep {ts(start)[:-4]} to {ts(end)[:-4]} ({(end - start) / 60:.1f} of {duration / 60:.1f} min).",
                f"Cut {cut_start:.0f} s from the start and {cut_end:.0f} s from the end."]
     if not cut_start and not cut_end:
-        summary.append("Speech runs from the very start to the very end, so nothing was cut.")
+        summary.append("Speech runs from the very start to the very end, so nothing was cut and no trimmed "
+                       "copy was made: the full recording and its captions are already the trimmed version.")
+        (folder / f"{stem}.trim.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+        print("\n".join(summary))
+        return folder
     summary.append("Only dead air is cut: songs with lyrics count as speech and are kept.")
     (folder / f"{stem}.trim.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
 
@@ -107,7 +112,10 @@ def reviewed_captions(out: Path, stem: str) -> Path | None:
     if not (merged and reviewed and (folder / f"{stem}.trim.txt").exists()):
         return None
     m = json.loads(merged[0].read_text(encoding="utf-8"))
-    start, end = plan(m["words"], float(m["duration"]))
+    duration = float(m["duration"])
+    start, end = plan(m["words"], duration)
+    if start == 0 and end == duration:   # nothing was cut, so there is no trimmed audio to match
+        return None
     words = json.loads(reviewed[0].read_text(encoding="utf-8"))["words"]
     path = folder / f"{stem}.trimmed.reviewed.srt"
     path.write_text(build_srt(captions_from_words(shifted_words(words, start, end))), encoding="utf-8")

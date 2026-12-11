@@ -36,7 +36,8 @@ Where recordings come from:
 Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/):
     /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt), the trimmed audio
                             (<name>.trimmed.mp3, dead air cut from start and end) with matching
-                            captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut;
+                            captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut
+                            (when nothing was cut, only trim.txt, saying so);
                             the episode (<name>.episode.mp3/.srt/.txt: audio, captions for Spotify,
                             title, description and where it was cut);
                             <name>.review.md and .reviewed.* if the AI review is on. If that folder already exists, the results go
