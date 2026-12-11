@@ -113,6 +113,11 @@ class WordingTests(unittest.TestCase):
         self.assertIn("whole service", text)
         self.assertIn("Listen before publishing", text)
 
+    def test_link_makes_the_folder_clickable(self):
+        brief = dict(self.brief(MESSAGE_TXT), link="https://dropbox.test/x")
+        self.assertIn("is ready. In <https://dropbox.test/x|Done/Midtown/Svc/>",
+                      slack_message.line("/Midtown/Svc.wav", True, "", brief))
+
     def test_no_episode(self):
         with tempfile.TemporaryDirectory() as tmp:
             brief = slack_message.episode_brief(Path(tmp), "Svc", "/Done/Svc")
@@ -143,6 +148,26 @@ class RunPostsTests(Base):
             self.assertEqual(self.run_main(fake, real_episode=True), 0)
         (msg,) = self.slack
         self.assertIn("✅ *Sunday*: “Walking in Faith” (41:20) is ready. In Done/Sunday/", msg)
+
+    def test_the_line_links_to_the_done_folder(self):
+        fake = FakeDropbox(files={"/Inbox/Sunday.wav": b"x"})
+        fake.can_share = True
+        with mock.patch.object(episode, "run", write_episode_txt(MESSAGE_TXT)):
+            self.assertEqual(self.run_main(fake, real_episode=True), 0)
+        self.assertIn("is ready. In <https://dropbox.test/done/sunday|Done/Sunday/>", self.slack[0])
+
+    def test_an_existing_link_is_reused(self):
+        fake = FakeDropbox(files={"/Inbox/Sunday.wav": b"x"})
+        fake.can_share, fake.links = True, {"/done/sunday": "https://dropbox.test/old"}
+        with mock.patch.object(episode, "run", write_episode_txt(MESSAGE_TXT)):
+            self.run_main(fake, real_episode=True)
+        self.assertIn("In <https://dropbox.test/old|Done/Sunday/>", self.slack[0])
+
+    def test_without_share_permission_the_line_has_no_link(self):
+        fake = FakeDropbox(files={"/Inbox/Sunday.wav": b"x"})   # can_share is False
+        with mock.patch.object(episode, "run", write_episode_txt(MESSAGE_TXT)):
+            self.assertEqual(self.run_main(fake, real_episode=True), 0)
+        self.assertIn("is ready. In Done/Sunday/", self.slack[0])
 
     def test_whole_service_is_flagged_in_the_channel(self):
         fake = FakeDropbox(files={"/Inbox/Sunday.wav": b"x"})

@@ -86,7 +86,7 @@ To see what a run *would* do without changing anything: `python cloud_run.py --d
 
 1. Sign in to the church Dropbox account, then go to https://www.dropbox.com/developers/apps and click **Create app**.
 2. Choose **Scoped access**, then **App folder** (the agent only gets its own folder), and name it `PODCAST AUTOMATION TEST`.
-3. On the **Permissions** tab, tick `files.metadata.read`, `files.content.read`, `files.content.write` and `sharing.read` (to read the shared folder), then click **Submit**.
+3. On the **Permissions** tab, tick `files.metadata.read`, `files.content.read`, `files.content.write`, `sharing.read` (to read the shared folder) and `sharing.write` (for the Slack message's link to each Done folder), then click **Submit**. A permission added later only takes effect after connecting again (`python dropbox_setup.py`) and replacing `DROPBOX_REFRESH_TOKEN` in the cloud environment.
 4. On the **Settings** tab, copy the **App key** and **App secret** into `.env` on this PC as `DROPBOX_APP_KEY=` and `DROPBOX_APP_SECRET=`.
 5. Connect it:
    ```
@@ -156,6 +156,7 @@ C3 podcast, Sun 14 Dec 2026
 ```
 
 - **When:** with `--agent-review`, the first step only posts failures. `--finish-review` posts one line per finished episode, or 🔧 if Claude's answers need fixing; a ✅ follows once it has fixed them. A run that stops with an error posts that too. Nothing is posted when there was nothing new, or for `--check` and `--dry-run`.
+- **Each ✅/⚠️ line links to its Done folder**: a view-only link that only people signed in to the church's Dropbox team can open. The safety guard allows links for `/Done` folders only. Without the `sharing.write` permission there's no link and the line just names the folder.
 - **It can't break a run.** Without `SLACK_WEBHOOK_URL` nothing is sent. If Slack can't be reached, the log says so and the run carries on.
 - **Set up:**
   1. At https://api.slack.com/apps: **Create New App**, then **From scratch** (or "starter app"; not "AI agent"). Pick the workspace.

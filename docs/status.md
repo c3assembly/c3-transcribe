@@ -71,6 +71,8 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 
 - **Tidy Done folders (2026-12-10):** each recording's folder used to hold 16 files. Now the top has only the 4 the team uses (`episode.mp3`, `episode.txt`, `episode.srt`, `transcript.txt`); everything else is in `extras/`. Older folders keep their old layout. 78 tests pass.
 
+- **Slack links to the results (2026-12-11):** each ✅/⚠️ line now links to its Done folder (view-only, Dropbox team members only; only `/Done` folders can get a link). Needs the `sharing.write` permission on the Dropbox app and a new connection; until then the line just names the folder. 83 tests pass.
+
 ## Next (in order)
 
 1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.

@@ -98,6 +98,8 @@ FOLDERS = ("/inbox", "/done", "/processed", "/failed", "/assets")  # /assets: re
 READ_ENDPOINTS = {"files/list_folder", "files/list_folder/continue", "files/get_metadata"}
 WRITE_ENDPOINTS = {"files/create_folder_v2", "files/move_v2"}  # upload/download use their own methods
 SHARED_LINK_ENDPOINTS = {"files/list_folder"}  # the only request that may name the shared folder
+# View-only links for the Slack message: only ever for a folder in /Done, never anything else.
+SHARE_ENDPOINTS = {"sharing/create_shared_link_with_settings", "sharing/list_shared_links"}
 
 
 class Blocked(RuntimeError):
@@ -152,8 +154,10 @@ class Dropbox:
         self.auth = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     def call(self, endpoint: str, args: dict) -> dict:
-        if endpoint not in READ_ENDPOINTS | WRITE_ENDPOINTS:
+        if endpoint not in READ_ENDPOINTS | WRITE_ENDPOINTS | SHARE_ENDPOINTS:
             raise Blocked(f"Dropbox action {endpoint!r} isn't allowed")
+        if endpoint in SHARE_ENDPOINTS:
+            check_path(args.get("path", ""), ("/done",))
         if args.get("recursive"):
             raise Blocked("Recursive listing isn't needed")
         if "shared_link" in args:
@@ -166,13 +170,33 @@ class Dropbox:
             check_path(args["path"])
             if endpoint in WRITE_ENDPOINTS and _top(args["path"]) == "/assets":
                 raise Blocked("/Assets is read only")
-        if self.dry_run and endpoint in WRITE_ENDPOINTS:
+        if self.dry_run and endpoint in WRITE_ENDPOINTS | SHARE_ENDPOINTS:
             print(f"    [dry run] would {endpoint.split('/')[1]}: {args}")
             return {}
         r = requests.post(f"{API}/{endpoint}", headers=self.auth, json=args, timeout=60)
         if r.status_code != 200:
             raise RuntimeError(f"Dropbox {endpoint} failed ({r.status_code}): {r.text[:300]}")
         return r.json()
+
+    def folder_link(self, path: str) -> str:
+        """A view-only link to a /Done folder, for people in the church's Dropbox team only.
+
+        Empty if Dropbox won't make one (e.g. the app lacks the sharing.write permission): the Slack
+        message then just names the folder. Never fails the run.
+        """
+        try:
+            settings = {"audience": "team", "access": "viewer", "allow_download": True}
+            return self.call("sharing/create_shared_link_with_settings",
+                             {"path": path, "settings": settings}).get("url", "")
+        except RuntimeError as e:
+            if "shared_link_already_exists" in str(e):
+                try:
+                    links = self.call("sharing/list_shared_links", {"path": path, "direct_only": True})["links"]
+                    return links[0]["url"] if links else ""
+                except RuntimeError as e2:
+                    e = e2
+            print(f"Slack: no Dropbox link for {path} ({str(e)[:200]})", flush=True)
+            return ""
 
     def exists(self, path: str) -> bool:
         try:
@@ -591,6 +615,7 @@ def main():
         if not summary:
             print("No review jobs waiting.")
         elif not args.dry_run:
+            add_links(dbx, summary)
             slack_message.send(slack_message.report(
                 [slack_message.line(label, ok, msg, brief, fixing=not ok) for label, ok, msg, brief in summary]))
         if not all(ok for _, ok, _, _ in summary):
@@ -659,18 +684,26 @@ def main():
         print(f"{'DONE  ' if ok else 'FAILED'} {label}: {msg}")
     if waiting:
         print(f"{len(waiting)} recording(s) left for the next run.")
-    post_summary(summary, len(waiting), agent)
+    post_summary(dbx, summary, len(waiting), agent)
     if agent:
         print_review_todo()
     if not all(ok for _, ok, _, _ in summary):
         sys.exit(1)
 
 
-def post_summary(summary: list, waiting: int, agent: bool) -> None:
+def add_links(dbx: Dropbox, summary: list) -> None:
+    """Give each finished recording's Slack line a link to its Done folder (when Dropbox allows it)."""
+    for _, _, _, brief in summary:
+        if brief and brief.get("folder"):
+            brief["link"] = dbx.folder_link(brief["folder"])
+
+
+def post_summary(dbx: Dropbox, summary: list, waiting: int, agent: bool) -> None:
     """Slack: every recording; with --agent-review only the failures (--finish-review announces the rest)."""
     shown = [s for s in summary if not (agent and s[1])]
     if not shown:
         return
+    add_links(dbx, shown)
     notes = []
     if len(shown) < len(summary):
         notes.append(f"{len(summary) - len(shown)} other(s) are with Claude for review; "

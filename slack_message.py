@@ -98,7 +98,10 @@ def line(label: str, ok: bool, msg: str, brief: dict | None = None, fixing: bool
     if not ok:
         reason = msg.strip().splitlines()[0][:300] if msg.strip() else "unknown error"
         return f"❌ {who}: failed ({reason}). Details are in the run log on claude.ai and in Dropbox /Failed."
-    where = f" In {brief['folder'].lstrip('/')}/" if brief and brief.get("folder") else ""
+    where = ""
+    if brief and brief.get("folder"):
+        folder = f"{brief['folder'].lstrip('/')}/"
+        where = f" In <{brief['link']}|{folder}>" if brief.get("link") else f" In {folder}"
     if not brief or not brief.get("title"):
         return f"⚠️ {who}: transcript and captions are ready, but no episode was made (see the run log).{where}"
     episode = f"“{brief['title']}”" + (f" ({brief['length']})" if brief.get("length") else "")

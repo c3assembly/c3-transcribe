@@ -44,6 +44,8 @@ class FakeDropbox:
         self.shared = dict(shared or {})
         self.folders = {f.lower() for f in folders}
         self.requests = []  # (endpoint, args) for everything except sign-in
+        self.can_share = False   # like an app without the sharing.write permission
+        self.links = {}          # share links that already exist: {path lower: url}
 
     def _parent_folders(self, path):
         parts = path.split("/")
@@ -68,6 +70,17 @@ class FakeDropbox:
                     subfolders.add(path.split("/")[1])
             entries += [{".tag": "folder", "name": s} for s in sorted(subfolders)]
             return Resp(body={"entries": entries, "has_more": False})
+        if endpoint == "sharing/create_shared_link_with_settings":
+            if not self.can_share:
+                return Resp(401, {"error_summary": "missing_scope/", "error": {"required_scope": "sharing.write"}})
+            k = args["path"].lower()
+            if k in self.links:
+                return Resp(409, {"error_summary": "shared_link_already_exists/metadata/"})
+            self.links[k] = f"https://dropbox.test/{k.strip('/')}"
+            return Resp(body={"url": self.links[k]})
+        if endpoint == "sharing/list_shared_links":
+            k = args["path"].lower()
+            return Resp(body={"links": [{"url": self.links[k]}] if k in self.links else [], "has_more": False})
         if endpoint == "sharing/get_shared_link_file":
             return Resp(content=self.shared[args["path"]][0])
         if endpoint == "files/list_folder":
@@ -212,6 +225,18 @@ class GuardTests(Base):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         return Path(d.name) / "f"
+
+    def test_share_links_only_for_done(self):
+        fake = FakeDropbox()
+        fake.can_share = True
+        dbx = self.connect(fake)
+        with mock.patch.object(cloud_run.requests, "post", fake.post):
+            self.assertEqual(dbx.folder_link("/Done/Midtown/S"), "https://dropbox.test/done/midtown/s")
+            for path in ("/Inbox", "/Processed/x.json", "/Assets", "/Failed/a.log", "/Done/../Inbox"):
+                with self.assertRaises(Blocked, msg=path):
+                    dbx.call("sharing/create_shared_link_with_settings", {"path": path})
+        (args,) = [a for e, a in fake.requests if e == "sharing/create_shared_link_with_settings"]
+        self.assertEqual(args["settings"], {"audience": "team", "access": "viewer", "allow_download": True})
 
     def test_fetch_assets_finds_intro_and_outro_by_name(self):
         fake = FakeDropbox(files={"/Assets/Assembly Podcast Intro.wav": b"i", "/Assets/Assembly Podcast Outro.wav": b"o",
@@ -368,8 +393,12 @@ class SharedFolderTests(Base):
         note = json.loads(fake.files["/processed/midtown - nov 29 2nd service.wav [mid1].json"][1])
         self.assertEqual(note["results"], "/Done/Midtown/Nov 29 2nd service")
         self.assertEqual(fake.shared, before)
-        shared_requests = [e for e, a in fake.requests if "shared_link" in a or e.startswith("sharing/")]
+        shared_requests = [e for e, a in fake.requests
+                           if "shared_link" in a or (e.startswith("sharing/") and e not in cloud_run.SHARE_ENDPOINTS)]
         self.assertEqual(set(shared_requests), {"files/list_folder", "sharing/get_shared_link_file"})
+        # Links for the Slack message only ever name our own /Done folders.
+        link_paths = [a["path"] for e, a in fake.requests if e in cloud_run.SHARE_ENDPOINTS]
+        self.assertTrue(link_paths and all(p.startswith("/Done/") for p in link_paths))
 
         calls = []
         self.assertEqual(self.run_main(fake, *self.ARGS, process=lambda *a, **k: calls.append(a)), 0)
