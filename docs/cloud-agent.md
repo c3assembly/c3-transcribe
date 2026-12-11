@@ -78,7 +78,7 @@ To see what a run *would* do without changing anything: `python cloud_run.py --d
 
 ### 2. Connect GitHub to Claude
 
-The agent copies the code from the private repo `marchji2415/c3-transcribe`. In Claude Code, run `/web-setup`, or go to https://claude.ai/connect-github and allow access to that repo.
+The agent copies the code from the repo `c3assembly/c3-transcribe` (public, in the C3 Assembly GitHub organization). In Claude Code, run `/web-setup`, or go to https://claude.ai/connect-github and allow access to that repo. The GitHub account used must be a member of `c3assembly`, and the C3 Assembly organization must be allowed in the connection.
 
 ### 3. Set up the cloud environment
 
@@ -109,7 +109,7 @@ At https://claude.ai/code, open the environment settings (the environment is cal
 Claude can create it from Claude Code. The plan is:
 - **Name:** C3 weekly transcription
 - **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
-- **Repo:** `marchji2415/c3-transcribe`
+- **Repo:** `c3assembly/c3-transcribe`
 - **Instructions:**
   0. Give every `python cloud_run.py` command a 10-minute timeout (600000 ms). The default 2 minutes is too short: in the Dec 7 test `--finish-review` took about 2¾ minutes.
   1. Run `python cloud_run.py --agent-review --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`.

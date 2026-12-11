@@ -78,7 +78,7 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 3. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
-   - **Repo:** `marchji2415/c3-transcribe`
+   - **Repo:** `c3assembly/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** give every command a 10-minute timeout (600000 ms; `--finish-review` takes about 3 minutes), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
 4. **Move Slack to the main workspace.** It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
