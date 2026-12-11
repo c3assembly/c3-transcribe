@@ -1,4 +1,6 @@
-# Where we are (updated 2026-12-10)
+# Where we are (updated 2026-12-11)
+
+**Pick up here (2026-12-11).** The real folder is connected and the first real-folder run worked: the test upload `Midtown/260201_0185_34.wav` was found through the view-only link and transcribed into `Done/Midtown/260201_0185_34 (2)/`. That run fetched the code just before the tidy-folder and Slack-link changes, so it used the old layout. **Next test:** upload the same file again as `Midtown/2026-02-01 1st Service.wav` and press **Run now**. Check that the Done folder has 4 files on top plus `extras/`, and that the Slack line links to the folder.
 
 **The whole flow worked end to end in the cloud (2026-12-07).** The test task took one new Midtown recording (`260125_0182_34`, 29.5 min) from the shared test folder and, in about 7 minutes:
 - transcribed it;
@@ -71,22 +73,24 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 
 - **Tidy Done folders (2026-12-10):** each recording's folder used to hold 16 files. Now the top has only the 4 the team uses (`episode.mp3`, `episode.txt`, `episode.srt`, `transcript.txt`); everything else is in `extras/`. Older folders keep their old layout. 78 tests pass.
 
-- **Slack links to the results (2026-12-11):** each ✅/⚠️ line now links to its Done folder (view-only, Dropbox team members only; only `/Done` folders can get a link). Needs the `sharing.write` permission on the Dropbox app and a new connection; until then the line just names the folder. 83 tests pass.
+- **Slack links to the results (2026-12-11):** each ✅/⚠️ line now links to its Done folder (view-only, Dropbox team members only; only `/Done` folders can get a link). The app now has `sharing.write`; the new token is in the local `.env` and the cloud environment (tested: Dropbox reports the link as team only, viewer). 83 tests pass.
 
 ## Next (in order)
 
 1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
 2. **Point it at the real folder.** The real folder is "PODCAST AUTOMATION 2026" (campus folders Midtown, Hamilton, Etobicoke; empty so far). Its **view-only** link was checked on 2026-12-10 (Dropbox says viewer access; `--check` lists all three campuses) and saved in the local `.env`.
-   - Still to do: paste the same link as `SOURCE_LINK` in the cloud environment "Podcast_Automation", replacing the old one.
+   - The cloud environment "Podcast_Automation" has the new `SOURCE_LINK` and `DROPBOX_REFRESH_TOKEN` (2026-12-11). The repo moved to `c3assembly/c3-transcribe`, and the cloud fetches from it fine.
    - No `--since` needed: the folder is new, so everything in it is meant to be done.
+   - Still to do: the re-upload test above, and the readiness review (first: raise `--max 2`, so a third campus doesn't wait a week).
 3. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `c3assembly/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** give every command a 10-minute timeout (600000 ms; `--finish-review` takes about 3 minutes), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
-4. **Move Slack to the main workspace.** It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
-5. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
+4. **Move Slack to the main workspace** (on hold, the user will decide later, together with who owns the weekly task and the run time). It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
+5. **A way to fix a wrong cut (proposed, not built).** The team writes the right times (`start 32:10, end 1:05:40`) in a small file in Dropbox. The next run rebuilds only the episode, with no new transcription, and posts ✅. Decided approach: Claude cuts, a person checks (every episode for the first 3 to 4 weeks, then only the ⚠️ ones).
+6. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
 
 ## The finished episode (built 2026-12-06)
 
