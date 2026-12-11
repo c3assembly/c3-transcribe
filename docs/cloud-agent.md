@@ -42,11 +42,30 @@ Results go inside the app's own folder, `Dropbox/Apps/PODCAST AUTOMATION TEST/`.
 |---|---|
 | `Inbox/` | Optional: drop a recording here by hand and the next run picks it up |
 | `Assets/` | **You put the intro and outro here** (any audio file with "intro" or "outro" in its name). Read only: the run never changes it |
-| `Done/<campus>/<name>/` | Results: `.combined.*.txt` transcript and `.srt` captions, `<name>.review.md` when the AI review is on, and the episode: `<name>.episode.mp3`, `.episode.srt` (for Spotify) and `.episode.txt` (title, description, where it was cut) |
+| `Done/<campus>/<name>/` | Only what the team uses: the episode, `<name>.episode.mp3`, `.episode.srt` (for Spotify) and `.episode.txt` (title, description, where it was cut), plus `<name>.transcript.txt`, the whole service (the AI-reviewed version when the review is on) |
+| `Done/<campus>/<name>/extras/` | Everything else, kept for troubleshooting: each model's transcript and captions, the trimmed audio, `<name>.review.md`. Safe to ignore |
 | `Processed/` | One small `<campus> - <file> [id].json` note per shared-folder recording that's done, so it isn't done twice. Hand-dropped Inbox recordings move here too |
 | `Failed/` | The same for recordings that failed, with a `.log` saying why. To try again, delete the `.json` note from `Failed/` (Inbox files: move back to `Inbox/`) |
 
 If a results folder with the same name already exists (for example two weeks both called `Sunday Service`), the new results go in `Done/Sunday Service (2)/`. Nothing is overwritten.
+
+### Naming the recordings
+
+Name each upload **`YYYY-MM-DD Service`**: the date of the service, then which service. For example:
+
+```
+2026-12-14 1st Service.wav
+2026-12-14 2nd Service.wav
+2026-12-24 Christmas Eve.wav
+```
+
+- **Date first, year-month-day.** The names then sort by date everywhere: Dropbox, `Done/`, Slack. Use the date of the service, not of the upload.
+- **No campus in the name.** The campus folder it's uploaded to already says that (`Done/Midtown/2026-12-14 1st Service/`).
+- **No speaker or sermon title.** Claude finds those in the recording and puts them in `.episode.txt`.
+- **Don't use** `/ \ : * ? " < > |`. Spaces and hyphens are fine.
+- **One file per service**, straight in the campus folder (not a sub-folder). Recorded in parts? Upload the part with the message.
+
+The code doesn't read the name; it only uses it for the results folder and file names. Other names (like the desk's `260201_0185_34`) still work, they're just harder for people to find.
 
 ### Safety guard
 

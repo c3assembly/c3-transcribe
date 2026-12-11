@@ -106,7 +106,10 @@ class FakeDropbox:
         return sorted(p for k, (p, _) in self.files.items() if k.startswith(folder.lower() + "/"))
 
 
-def fake_process(results=(".txt", ".srt"), fail=False):
+M = "nova-3+nemotron-3.5"
+
+
+def fake_process(results=(f".combined.{M}.txt", f".combined.{M}.srt"), fail=False):
     """Stands in for process.py: writes result files where cloud_run expects them."""
     def run(cmd, **_):
         audio, out = Path(cmd[2]), Path(cmd[4])
@@ -235,27 +238,58 @@ class GuardTests(Base):
         self.assertIn("/done/a/a (1).txt", fake.files)
 
 
+class LayoutTests(unittest.TestCase):
+    """What goes at the top of a Done folder and what goes in extras/."""
+
+    ALL = ["S.combined.M.txt", "S.combined.M.srt", "S.deepgram.nova-3.txt", "S.openrouter.n.srt",
+           "S.trimmed.mp3", "S.trimmed.srt", "S.trimmed.reviewed.srt", "S.trim.txt",
+           "S.episode.mp3", "S.episode.srt", "S.episode.txt", "S.review.md",
+           "S.reviewed.M.txt", "S.reviewed.M.srt"]
+
+    def test_top_is_the_episode_and_one_transcript(self):
+        where = cloud_run.placement(self.ALL, "S", final=True)
+        top = sorted(dest for dest in where.values() if "/" not in dest)
+        self.assertEqual(top, ["S.episode.mp3", "S.episode.srt", "S.episode.txt", "S.transcript.txt"])
+        self.assertEqual(where["S.reviewed.M.txt"], "S.transcript.txt")   # reviewed beats combined
+        self.assertEqual(where["S.combined.M.txt"], "extras/S.combined.M.txt")
+        self.assertEqual(where["S.trimmed.mp3"], "extras/S.trimmed.mp3")
+        self.assertEqual(len(where), len(self.ALL))   # nothing is dropped
+
+    def test_without_a_review_the_combined_transcript_is_used(self):
+        names = ["S.combined.M.txt", "S.combined.M.srt", "S.trimmed.reviewed.srt"]
+        self.assertEqual(cloud_run.placement(names, "S", final=True)["S.combined.M.txt"], "S.transcript.txt")
+
+    def test_before_the_review_no_transcript_goes_on_top(self):
+        where = cloud_run.placement(["S.combined.M.txt"], "S", final=False)
+        self.assertEqual(where, {"S.combined.M.txt": "extras/S.combined.M.txt"})
+
+    def test_dots_in_the_name_are_fine(self):
+        where = cloud_run.placement(["2026.08.16 Ps K.combined.M.txt"], "2026.08.16 Ps K", final=True)
+        self.assertEqual(where["2026.08.16 Ps K.combined.M.txt"], "2026.08.16 Ps K.transcript.txt")
+
+
 class FlowTests(Base):
     def test_normal_run(self):
         fake = FakeDropbox(files={"/Inbox/Sunday Service.wav": b"audio", "/Inbox/notes.docx": b"doc"})
         self.assertEqual(self.run_main(fake), 0)
-        self.assertEqual(fake.names("/Done"), ["/Done/Sunday Service/Sunday Service.srt",
-                                               "/Done/Sunday Service/Sunday Service.txt"])
+        # The top holds what the team uses (here: the transcript); the rest goes in extras/.
+        self.assertEqual(fake.names("/Done"), ["/Done/Sunday Service/Sunday Service.transcript.txt",
+                                               f"/Done/Sunday Service/extras/Sunday Service.combined.{M}.srt"])
         self.assertEqual(fake.names("/Processed"), ["/Processed/Sunday Service.wav"])
         self.assertEqual(fake.names("/Inbox"), ["/Inbox/notes.docx"])  # non-audio left alone
 
     def test_same_name_as_an_earlier_week_gets_a_new_folder(self):
         fake = FakeDropbox(files={"/Inbox/Sunday Service.wav": b"week 2",
-                                  "/Done/Sunday Service/Sunday Service.txt": b"week 1"},
+                                  "/Done/Sunday Service/Sunday Service.transcript.txt": b"week 1"},
                            folders=("/Inbox", "/Done", "/Done/Sunday Service"))
         self.assertEqual(self.run_main(fake), 0)
-        self.assertEqual(fake.files["/done/sunday service/sunday service.txt"][1], b"week 1")
-        self.assertIn("/Done/Sunday Service (2)/Sunday Service.txt", fake.names("/Done"))
+        self.assertEqual(fake.files["/done/sunday service/sunday service.transcript.txt"][1], b"week 1")
+        self.assertIn("/Done/Sunday Service (2)/Sunday Service.transcript.txt", fake.names("/Done"))
 
     def test_same_stem_different_type_in_one_run(self):
         fake = FakeDropbox(files={"/Inbox/Service.wav": b"a", "/Inbox/Service.mp4": b"b"})
         self.assertEqual(self.run_main(fake), 0)
-        folders = {p.rsplit("/", 1)[0] for p in fake.names("/Done")}
+        folders = {"/".join(p.split("/")[:3]) for p in fake.names("/Done")}
         self.assertEqual(folders, {"/Done/Service", "/Done/Service (2)"})
 
     def test_failure_moves_to_failed_with_log(self):
@@ -326,9 +360,9 @@ class SharedFolderTests(Base):
         before = dict(fake.shared)
         self.assertEqual(self.run_main(fake, *self.ARGS), 0)
         self.assertEqual(fake.names("/Done"), [
-            "/Done/Etobicoke/ETO 1st/ETO 1st.srt", "/Done/Etobicoke/ETO 1st/ETO 1st.txt",
-            "/Done/Midtown/Nov 29 2nd service/Nov 29 2nd service.srt",
-            "/Done/Midtown/Nov 29 2nd service/Nov 29 2nd service.txt"])
+            "/Done/Etobicoke/ETO 1st/ETO 1st.transcript.txt", f"/Done/Etobicoke/ETO 1st/extras/ETO 1st.combined.{M}.srt",
+            "/Done/Midtown/Nov 29 2nd service/Nov 29 2nd service.transcript.txt",
+            f"/Done/Midtown/Nov 29 2nd service/extras/Nov 29 2nd service.combined.{M}.srt"])
         self.assertEqual(fake.names("/Processed"), ["/Processed/Etobicoke - ETO 1st.m4a [eto1].json",
                                                     "/Processed/Midtown - Nov 29 2nd service.wav [mid1].json"])
         note = json.loads(fake.files["/processed/midtown - nov 29 2nd service.wav [mid1].json"][1])

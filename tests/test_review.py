@@ -144,7 +144,9 @@ class AgentReviewFlowTests(Base):
         self.assertEqual(self.run_main(fake, "--agent-review", process=process_with_merge,
                                        has_anthropic=True), 0)
         first = fake.names("/Done")
-        self.assertIn("/Done/Midtown/Service/Service.combined.nova-3+nemotron-3.5.txt", first)
+        # Before the review, everything goes in extras/: the top is kept for what the team uses.
+        self.assertIn("/Done/Midtown/Service/extras/Service.combined.nova-3+nemotron-3.5.txt", first)
+        self.assertFalse([p for p in first if "/extras/" not in p])
         (batch,) = self.jobs.glob("*/output/Service/data/Service.review/batch_01.md")
         sermon_task = batch.with_name("sermon.md")
         self.assertIn("[0:00] welcome to see three church", sermon_task.read_text(encoding="utf-8"))
@@ -172,9 +174,11 @@ class AgentReviewFlowTests(Base):
         self.assertEqual(added, ["/Done/Midtown/Service/Service.episode.mp3",
                                  "/Done/Midtown/Service/Service.episode.srt",
                                  "/Done/Midtown/Service/Service.episode.txt",
-                                 "/Done/Midtown/Service/Service.review.md",
-                                 f"/Done/Midtown/Service/Service.reviewed.{MODEL}.srt",
-                                 f"/Done/Midtown/Service/Service.reviewed.{MODEL}.txt"])
+                                 "/Done/Midtown/Service/Service.transcript.txt",   # the reviewed one
+                                 "/Done/Midtown/Service/extras/Service.review.md",
+                                 f"/Done/Midtown/Service/extras/Service.reviewed.{MODEL}.srt"])
+        (reviewed,) = self.jobs.glob(f"_done/*/output/Service/Service.reviewed.{MODEL}.txt")
+        self.assertEqual(fake.files["/done/midtown/service/service.transcript.txt"][1], reviewed.read_bytes())
         self.assertEqual(built, [(["intro.wav", "original.wav", "outro.wav"], "")])
         self.assertIn("⚠", fake.files["/done/midtown/service/service.episode.txt"][1].decode("utf-8"))
         self.assertEqual(fake.shared, shared)  # the church's folder is never changed

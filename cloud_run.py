@@ -34,14 +34,15 @@ Where recordings come from:
   2. The app's own /Inbox, for anything dropped in by hand.
 
 Dropbox layout of results (inside the app's own folder, Dropbox/Apps/<app name>/):
-    /Done/<campus>/<name>/  results: captions (.srt) and transcripts (.txt), the trimmed audio
-                            (<name>.trimmed.mp3, dead air cut from start and end) with matching
-                            captions (<name>.trimmed.srt) and <name>.trim.txt saying what was cut
-                            (when nothing was cut, only trim.txt, saying so);
-                            the episode (<name>.episode.mp3/.srt/.txt: audio, captions for Spotify,
-                            title, description and where it was cut);
-                            <name>.review.md and .reviewed.* if the AI review is on. If that folder already exists, the results go
-                            to "<name> (2)/" and so on. Nothing is overwritten.
+    /Done/<campus>/<name>/  only what the team uses: the episode (<name>.episode.mp3/.srt/.txt:
+                            audio, captions for Spotify, title, description and where it was cut)
+                            and <name>.transcript.txt (the whole service; the reviewed one when the
+                            AI review is on). See placement().
+        extras/             everything else: each model's transcript and captions (.txt/.srt),
+                            the trimmed audio (<name>.trimmed.mp3, dead air cut from start and end;
+                            when nothing was cut, only <name>.trim.txt, saying so), <name>.review.md.
+                            If <name>/ already exists, the results go to "<name> (2)/" and so on.
+                            Nothing is overwritten.
     /Processed/             recordings from /Inbox once done, plus one small "<campus> - <file>
                             [id].json" note per shared-folder recording, so it isn't done twice.
     /Failed/                the same when it failed, with a .log saying why. To try a shared-folder
@@ -88,6 +89,7 @@ SHRINK_TIMEOUT = 30 * 60
 MAX_UPLOAD = 145_000_000  # single-request Dropbox uploads stop at 150 MB
 REVIEW_JOBS = SCRIPT_DIR / "review_jobs"  # local only: recordings waiting for the session's review
 ASSETS = "/Assets"  # intro and outro audio, read only
+EXTRAS = "extras"   # inside each Done folder: everything the team doesn't need day to day
 NOTE_ID = re.compile(r"\[([A-Za-z0-9_-]+)\]\.json$")
 
 # --- Safety guard -------------------------------------------------------------------------------
@@ -362,13 +364,34 @@ def make_episode(dbx: Dropbox, audio: Path, out: Path, source: Path, work: Path)
         return " (episode skipped, see log)"
 
 
+def placement(names: list[str], stem: str, final: bool) -> dict[str, str]:
+    """Where each result file goes inside its Done folder: {file name: path in the folder}.
+
+    The top holds only what the team uses: the episode (.mp3, .txt, .srt) and, once the AI review
+    is over (`final`), one transcript of the whole service as <stem>.transcript.txt (the reviewed
+    one if there is one). Everything else goes in extras/, so nothing is lost for troubleshooting.
+    """
+    top = {f"{stem}.episode.{ext}" for ext in ("mp3", "txt", "srt")}
+    transcript = None
+    if final:
+        for kind in ("reviewed", "combined"):
+            found = sorted(n for n in names if n.startswith(f"{stem}.{kind}.") and n.endswith(".txt"))
+            if found:
+                transcript = found[0]
+                break
+    return {n: n if n in top else f"{stem}.transcript.txt" if n == transcript else f"{EXTRAS}/{n}"
+            for n in names}
+
+
 def upload_results(dbx: Dropbox, audio: Path, out: Path, folder: str, review: bool, agent: bool = False) -> str:
     # Upload the readable results (top level of the recording folder), not the raw JSON in data/.
+    # With --agent-review the review isn't done yet, so the transcript for the top comes at --finish-review.
     results = sorted(p for p in recording_dir(out, audio.stem).iterdir() if p.is_file())
+    where = placement([p.name for p in results], audio.stem, final=not agent)
     too_big = [f.name for f in results if f.stat().st_size > MAX_UPLOAD]
     for f in results:
         if f.name not in too_big:
-            dbx.upload(f, f"{folder}/{f.name}")
+            dbx.upload(f, f"{folder}/{where[f.name]}")
     reviewed = any(f.name.endswith(".review.md") for f in results)
     note = ("" if reviewed or agent else " (AI review skipped, see log)" if review
             else " (AI review off: no ANTHROPIC_API_KEY)")
@@ -447,10 +470,13 @@ def finish_reviews(dbx: Dropbox) -> list[tuple[str, bool, str, dict | None]]:
             made = (make_episode(dbx, audio, out, source, job) if source and source.exists()
                     else " (episode skipped: the original recording wasn't kept)")
         rec = recording_dir(out, audio.stem)
-        new = sorted(p for p in rec.iterdir() if p.is_file() and p.name not in info["uploaded"])
+        files = sorted(p for p in rec.iterdir() if p.is_file())
+        where = placement([p.name for p in files], audio.stem, final=True)
+        # New files, plus the transcript for the top (it may be the combined one, already in extras/).
+        new = [p for p in files if p.name not in info["uploaded"] or where[p.name] == f"{audio.stem}.transcript.txt"]
         with timed("upload"):
             for f in new:
-                dbx.upload(f, f"{info['folder']}/{f.name}")
+                dbx.upload(f, f"{info['folder']}/{where[f.name]}")
         first = report.read_text(encoding="utf-8").splitlines()[2] if report else ""
         brief = slack_message.episode_brief(rec, audio.stem, info["folder"])   # before the job is moved away
         if not dbx.dry_run:

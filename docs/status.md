@@ -69,6 +69,8 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 - **Second engine is Nemotron 3.5 (2026-12-05).** It replaces Whisper Turbo. See [results.md](results.md).
 - **Deepgram stays for now** while the $200 credit lasts. When it runs out, consider Nemotron alone: it was more accurate on the TED test at about a fifth of the cost, but the merge's unsure-spot flags would need a new source first.
 
+- **Tidy Done folders (2026-12-10):** each recording's folder used to hold 16 files. Now the top has only the 4 the team uses (`episode.mp3`, `episode.txt`, `episode.srt`, `transcript.txt`); everything else is in `extras/`. Older folders keep their old layout. 78 tests pass.
+
 ## Next (in order)
 
 1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
@@ -104,6 +106,6 @@ find the message (cloud session)  →  intro + message + outro  →  each levell
 
 - **Recordings:** What kind of files land in each campus folder (board `.wav`, `.mp4`/`.mov` video, multitrack)?
 - **Weekly time:** Is Sundays at 3 pm right, or should it run later, once every campus has uploaded?
-- **File naming:** The sample is called `2026-18-26-2ndService`, and there's no month 18. Agree on a pattern, for example `2026-11-29 2nd Service`.
+- **File naming (decided 2026-12-10):** `YYYY-MM-DD Service`, for example `2026-12-14 1st Service.wav`. Rules: [cloud-agent.md](cloud-agent.md#naming-the-recordings); also frame 6 of the team guide on Miro.
 - **Glossary spellings:** names and places that need confirming (`glossary.txt`).
 - **Account:** whose Claude account owns the scheduled task. Ideally a shared production account, so it doesn't stop if someone leaves.
