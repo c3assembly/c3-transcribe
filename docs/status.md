@@ -72,9 +72,9 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 ## Next (in order)
 
 1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
-2. **Point it at the real folder.**
-   - Make a **view-only** link to the shared "2026" folder and put it in `SOURCE_LINK`. The current link is public and can edit.
-   - Pick a start date (`--since`) and confirm the campuses (`--folders Midtown,Hamilton,Etobicoke`).
+2. **Point it at the real folder.** The real folder is "PODCAST AUTOMATION 2026" (campus folders Midtown, Hamilton, Etobicoke; empty so far). Its **view-only** link was checked on 2026-12-10 (Dropbox says viewer access; `--check` lists all three campuses) and saved in the local `.env`.
+   - Still to do: paste the same link as `SOURCE_LINK` in the cloud environment "Podcast_Automation", replacing the old one.
+   - No `--since` needed: the folder is new, so everything in it is meant to be done.
 3. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
