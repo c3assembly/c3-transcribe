@@ -1,6 +1,14 @@
-# Where we are (updated 2026-12-11)
+# Where we are (updated 2026-12-16)
 
-**Pick up here (2026-12-11).** The real folder is connected and the first real-folder run worked: the test upload `Midtown/260201_0185_34.wav` was found through the view-only link and transcribed into `Done/Midtown/260201_0185_34 (2)/`. That run fetched the code just before the tidy-folder and Slack-link changes, so it used the old layout. **Next test:** upload the same file again as `Midtown/2026-02-01 1st Service.wav` and press **Run now**. Check that the Done folder has 4 files on top plus `extras/`, and that the Slack line links to the folder.
+**The podcast team's workflow (2026-12-16).** The team sent their workflow (`C3_Toronto_Podcast_Workflow.pdf`, 4 pages). It fits what's built: automation does files and assembly, and a person approves the cuts and the publishing. Seven points differ; they're now items 1–7 of **Next** below. The reply for the team, with their open questions, is the doc "Podcast workflow: our reply to the team": https://claude.ai/artifact/9DmrakZgGStAWGDwY37rXG. What the workflow says:
+- **Four campuses.** Downtown (also called Toronto) livestreams on YouTube, trims the video there, and it's downloaded and turned into MP3. Etobicoke, Hamilton and Midtown record service video locally and send it to Caris.
+- **Caris** supplies, for every campus, the sermon title, the preacher and sometimes a start time.
+- **Episode** = the same intro + the sermon + the altar call and any concluding applause + the same outro, as an MP3. The intro and outro are the same for every campus and episode.
+- **Host is Podomatic** (podomatic.com), not Spotify for Creators. We found no public upload API, so publishing stays manual.
+- **Target:** collect footage after Sunday services, edit Sunday evening, publish **before Monday**.
+- **Pilot success:** one approved MP3 per intended episode, correct metadata, nothing published twice, released before Monday.
+
+**Before that (2026-12-11).** The real folder is connected and the first real-folder run worked: the test upload `Midtown/260201_0185_34.wav` was found through the view-only link and transcribed into `Done/Midtown/260201_0185_34 (2)/`. That run fetched the code just before the tidy-folder and Slack-link changes, so it used the old layout. **Next test:** upload the same file again as `Midtown/2026-02-01 1st Service.wav` and press **Run now**. Check that the Done folder has 4 files on top plus `extras/`, and that the Slack line links to the folder.
 
 **The whole flow worked end to end in the cloud (2026-12-07).** The test task took one new Midtown recording (`260125_0182_34`, 29.5 min) from the shared test folder and, in about 7 minutes:
 - transcribed it;
@@ -77,20 +85,32 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 
 ## Next (in order)
 
-1. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
-2. **Point it at the real folder.** The real folder is "PODCAST AUTOMATION 2026" (campus folders Midtown, Hamilton, Etobicoke; empty so far). Its **view-only** link was checked on 2026-12-10 (Dropbox says viewer access; `--check` lists all three campuses) and saved in the local `.env`.
+**From the team's workflow (2026-12-16).** Items 1–2 need no answers; the rest wait on the questions in the team doc.
+
+1. **Keep the concluding applause.** The episode should end after the altar call *and* the applause that follows. The cut now ends right after the last spoken words, so it likely drops the applause.
+2. **Four campuses per run.** Raise `--max` from 2 to at least 4 (more if a campus has several services).
+3. **Downtown folder.** Proposed: whoever trims the livestream downloads it from YouTube Studio and saves it to a `Downtown` folder in the shared Dropbox. Automated YouTube downloads from the cloud are unreliable (YouTube often blocks cloud servers).
+4. **Episode record from Caris.** One record per recording: campus, date, title, preacher, optional start time. Use Caris's title and preacher before Claude's guess, and the supplied start time when there is one; missing details → ⚠️. The same record holds corrected cut times (replaces the "fix a wrong cut" file in item 12).
+5. **Run times.** Two or three runs on Sunday evening instead of one at 3 pm, so late uploads are still out before Monday.
+6. **Missing-campus summary.** The Sunday-evening Slack summary also names each campus with nothing uploaded yet.
+7. **Publishing on Podomatic, by hand.** Update the Miro guide (its "Publishing on Spotify" frame) and the episode notes. If Podomatic doesn't take caption files, the `.srt` is no longer needed.
+
+**Earlier items:**
+
+8. **Listen to the test episode** (`Done/Midtown/260125_0182_34/`). Check where it starts (0:30, after the intro) and ends (about 28:27). Say if the cut is wrong, and confirm the speaker's name.
+9. **Point it at the real folder.** The real folder is "PODCAST AUTOMATION 2026" (campus folders Midtown, Hamilton, Etobicoke; empty so far). Its **view-only** link was checked on 2026-12-10 (Dropbox says viewer access; `--check` lists all three campuses) and saved in the local `.env`.
    - The cloud environment "Podcast_Automation" has the new `SOURCE_LINK` and `DROPBOX_REFRESH_TOKEN` (2026-12-11). The repo moved to `c3assembly/c3-transcribe`, and the cloud fetches from it fine.
    - No `--since` needed: the folder is new, so everything in it is meant to be done.
    - Still to do: the re-upload test above, and the readiness review (first: raise `--max 2`, so a third campus doesn't wait a week).
-3. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
+10. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `c3assembly/c3-transcribe`
    - **Model:** Sonnet 5.5
    - **Instructions:** give every command a 10-minute timeout (600000 ms; `--finish-review` takes about 3 minutes), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
-4. **Move Slack to the main workspace** (on hold, the user will decide later, together with who owns the weekly task and the run time). It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
-5. **A way to fix a wrong cut (proposed, not built).** The team writes the right times (`start 32:10, end 1:05:40`) in a small file in Dropbox. The next run rebuilds only the episode, with no new transcription, and posts ✅. Decided approach: Claude cuts, a person checks (every episode for the first 3 to 4 weeks, then only the ⚠️ ones).
-6. **Later: publish automatically.** Spotify for Creators is the host; as far as we know it has no public upload API, so publishing stays a one-minute manual upload until that's checked. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
+11. **Move Slack to the main workspace** (on hold, the user will decide later, together with who owns the weekly task and the run time). It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
+12. **A way to fix a wrong cut (proposed, not built).** The team writes the right times (`start 32:10, end 1:05:40`) in a small file in Dropbox. The next run rebuilds only the episode, with no new transcription, and posts ✅. Decided approach: Claude cuts, a person checks (every episode for the first 3 to 4 weeks, then only the ⚠️ ones).
+13. **Later: publish automatically.** The host is Podomatic (2026-12-16; earlier notes said Spotify for Creators). No public upload API was found, so publishing stays a manual upload. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
 
 ## The finished episode (built 2026-12-06)
 
@@ -106,12 +126,22 @@ find the message (cloud session)  →  intro + message + outro  →  each levell
 - **Audio quality:** cut from the original recording, which the review job keeps until `--finish-review` and then deletes.
 - **Without `--agent-review`** (API review or no review) the episode is still made, as the whole service.
 - **Tested 2026-12-06 on four differently shaped recordings** (guest speaker, story-led message, men's event, recording cut off mid-message): every cut landed between the right words, and the cut-off one safely fell back to the whole recording. Details: [episode-method.md](episode-method.md).
-- **Still to decide:** the same intro every week, or by series or speaker? A video version would be a separate, bigger job.
+- **Intro (decided 2026-12-16, team workflow):** the same intro and outro for every campus and episode. A video version would be a separate, bigger job.
 
 ## Open questions
 
-- **Recordings:** What kind of files land in each campus folder (board `.wav`, `.mp4`/`.mov` video, multitrack)?
-- **Weekly time:** Is Sundays at 3 pm right, or should it run later, once every campus has uploaded?
+Asked of the team in the doc (2026-12-16): https://claude.ai/artifact/9DmrakZgGStAWGDwY37rXG
+
+- **Podomatic:** is it staying as the host, and does it take caption files?
+- **Downtown:** who downloads the video from YouTube Studio, and by when on Sunday?
+- **Caris's details:** a shared sheet, a form, or a text file next to the recording?
+- **Run times:** roughly when on Sunday is the last recording in Dropbox?
+- **People:** who listens and publishes, and who handles missing or late files?
+- **Several services:** can a campus publish more than one service on the same Sunday?
+
+Other:
+
+- **Recordings (partly answered 2026-12-16):** the local campuses record service *video*, so expect `.mp4`/`.mov` (both handled). Still to see a real file from each campus.
 - **File naming (decided 2026-12-10):** `YYYY-MM-DD Service`, for example `2026-12-14 1st Service.wav`. Rules: [cloud-agent.md](cloud-agent.md#naming-the-recordings); also frame 6 of the team guide on Miro.
 - **Glossary spellings:** names and places that need confirming (`glossary.txt`).
 - **Account:** whose Claude account owns the scheduled task. Ideally a shared production account, so it doesn't stop if someone leaves.
