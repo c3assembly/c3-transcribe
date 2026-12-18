@@ -4,7 +4,7 @@ Usage:
     python cloud_run.py                  process new recordings (at most --max per run)
     python cloud_run.py --check          only check the connections and list what's new
     python cloud_run.py --dry-run        show what would happen without changing anything
-    python cloud_run.py --since 2026-12-06 --folders Midtown,Hamilton,Etobicoke --max 2
+    python cloud_run.py --since 2026-12-06 --folders Midtown,Hamilton,Etobicoke --max 4
     python cloud_run.py --agent-review   ... and leave the AI review and the message finder to the Claude session
     python cloud_run.py --finish-review  check that session's answers, make the episode, upload the new files
 
@@ -595,7 +595,7 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="show the plan without changing anything in Dropbox")
     p.add_argument("--since", default="", help="shared folder: only files uploaded on/after this date (YYYY-MM-DD)")
     p.add_argument("--folders", default="", help="shared folder: comma-separated campus folders (default: all)")
-    p.add_argument("--max", type=int, default=2, help="most recordings per run")
+    p.add_argument("--max", type=int, default=4, help="most recordings per run (default 4: one per campus)")
     p.add_argument("--agent-review", action="store_true",
                    help="leave the AI review to the Claude session running this (free on the Claude plan)")
     p.add_argument("--finish-review", action="store_true",

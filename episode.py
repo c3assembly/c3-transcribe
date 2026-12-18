@@ -12,7 +12,8 @@ How the message is found (no API key needed):
   A Claude session reads it and writes sermon.json next to it: where the message starts and ends (quoting
   the exact first and last words), plus a title and a short description. The cut is placed from those
   quoted words and the transcript's word times, never from the AI's rough timestamps, so it can't land
-  mid-word.
+  mid-word. Applause after the last words is kept (up to 12 s, until the room quiets down or someone
+  starts talking), then faded out.
 
 Nobody needs to watch it. If there's no answer, the quoted words can't be found, or the result doesn't
 look like a sermon (shorter than 20 or longer than 70 minutes, or starting in the second half), the
@@ -27,9 +28,11 @@ Free: ffmpeg only.
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +44,11 @@ RATE, BITRATE = 44100, "160k"
 SERMON_MIN, SERMON_MAX = 20 * 60, 70 * 60
 SEARCH = 120.0                        # look for the quoted words within 2 minutes of the AI's timestamp
 PAD_BEFORE, PAD_AFTER = 0.5, 1.5      # seconds of room sound kept around the message
+APPLAUSE_MAX = 12.0                   # applause/cheering kept after the last words: at most this long
+TALK_GAP = 1.0                        # 2+ words this close together = someone talking (a lone shout isn't)
+QUIET_DB, QUIET_STOP = 20.0, 1.5      # the applause is over once it's 20 dB below the speech for 1.5 s
+FRAME, SPEECH_REF = 0.1, 4.0          # level measured every 0.1 s; speech level from the last 4 s of words
+FADE_OUT_MAX = 2.0
 LINE_SECONDS = 15.0                   # one timeline line per ~15 s of speech
 QUOTE_WORDS = (6, 4)                  # match on this many quoted words (fewer if the longer match fails)
 
@@ -56,8 +64,9 @@ pastors or other campuses, announcements, church news, the offering, videos, "tu
 opening prayer. If the speaker's own greetings run straight into the message, start where the teaching begins.
 
 END: keep the teaching, the response or altar call, and the prayer to follow Jesus if there is one. End right
-after the last of those. NOT included: communion instructions, the offering, announcements, closing worship
-songs, "see you next week".
+after the last of those; if the speaker then invites the room to applaud or give God praise, end after that
+line. Applause that follows is kept automatically, so don't move the end for it. NOT included: communion
+instructions, the offering, announcements, closing worship songs, "see you next week".
 
 If the recording has no message (for example worship only), answer {{"found": false, "reason": "..."}}.
 
@@ -227,6 +236,21 @@ class Plan:
     sermon: bool         # True: cut to the message; False: whole service, dead air trimmed
     why: str             # plain-language reason, shown in episode.txt
     info: dict           # title, series, speaker, description, start_words, end_words (may be empty)
+    speech_end: float = 0.0   # end of the message's last word (0 for the whole service)
+    tail: float = 0.0         # applause after the last words may be kept up to here (<= end: none)
+
+
+def next_talk(words: list[dict], i: int, limit: float) -> float:
+    """Start of the next talking after word i (2+ words close together), or `limit` if none comes first.
+
+    A lone word on its own, like a shout of "amen" from the room during the applause, doesn't count.
+    """
+    for j in range(i + 1, len(words)):
+        if words[j]["start"] >= limit:
+            break
+        if j + 1 < len(words) and words[j + 1]["start"] - words[j]["end"] <= TALK_GAP:
+            return words[j]["start"]
+    return limit
 
 
 def plan(words: list[dict], duration: float, data: object | None) -> Plan:
@@ -257,7 +281,52 @@ def plan(words: list[dict], duration: float, data: object | None) -> Plan:
     if start > duration / 2:
         return whole(f"The message found starts at {mmss(start)}, in the second half of the recording, "
                      "so the whole service is used to be safe.", info)
-    return Plan(start, end, True, info["reason"], info)
+    speech_end = words[i1]["end"]
+    tail = next_talk(words, i1, min(duration, speech_end + APPLAUSE_MAX))
+    return Plan(start, end, True, info["reason"], info, speech_end, tail)
+
+
+def _level(samples) -> float:
+    """dB (full scale) of a run of 16-bit samples."""
+    rms = math.sqrt(sum(x * x for x in samples) / len(samples)) if len(samples) else 0.0
+    return 20 * math.log10(rms / 32768) if rms > 0 else -120.0
+
+
+def applause_end(path: Path, speech_end: float, base: float, limit: float) -> float:
+    """Where the sound after the last words dies down, so the applause is kept (never past `limit`).
+
+    The level after the words is compared with the speech just before them: the end is where it has
+    stayed QUIET_DB quieter for QUIET_STOP seconds. If it never does, the end is `limit`. Never earlier
+    than `base` (the usual end), and `base` if the audio can't be read.
+    """
+    if limit <= base:
+        return base
+    t0 = max(0.0, speech_end - SPEECH_REF)
+    try:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t0:.3f}", "-to", f"{limit:.3f}", "-i", str(path),
+                              "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return base
+    samples = array("h", raw[:len(raw) // 2 * 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    n = int(8000 * FRAME)
+    levels = [_level(samples[k:k + n]) for k in range(0, len(samples) - n + 1, n)]
+    first_after = round((speech_end - t0) / FRAME)
+    speech = sorted(levels[:first_after])
+    if not speech or len(levels) <= first_after:
+        return base
+    ref = speech[int(len(speech) * 0.8)]     # the speech's louder moments (it has pauses too)
+    if ref < -60:
+        return base
+    quiet = 0
+    for k in range(first_after, len(levels)):
+        quiet = quiet + 1 if levels[k] < ref - QUIET_DB else 0
+        if quiet * FRAME >= QUIET_STOP:
+            died_down = t0 + (k - quiet + 1) * FRAME
+            return min(limit, max(base, died_down + 0.5))
+    return min(limit, t0 + len(levels) * FRAME)
 
 
 # --- Building the audio ------------------------------------------------------------------------
@@ -268,6 +337,7 @@ class Part:
     start: float | None = None
     end: float | None = None
     fade: bool = False   # short fade in/out at the cut edges (only for the cut-out message)
+    fade_out: float = 1.0
 
 
 def _seek(part: Part) -> list[str]:
@@ -302,7 +372,8 @@ def build_audio(parts: list[Part], dest: Path, title: str = "") -> None:
         with timed(f"episode: measure loudness of {part.path.name}"):
             filters = [level(measure(part))]
         if part.fade and part.start is not None:
-            filters += ["afade=t=in:d=0.3", f"afade=t=out:st={max(part.end - part.start - 1, 0):.3f}:d=1"]
+            out = min(part.fade_out, part.end - part.start)
+            filters += ["afade=t=in:d=0.3", f"afade=t=out:st={part.end - part.start - out:.3f}:d={out:.3f}"]
         filters.append(f"aformat=sample_fmts=fltp:sample_rates={RATE}:channel_layouts=stereo")
         chains.append(f"[{k}:a:0]{','.join(filters)}[p{k}]")
     joined = "".join(f"[p{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]"
@@ -325,12 +396,24 @@ def run(audio: Path, out: Path, source: Path | None = None, intro: Path | None =
         sys.exit(f"No merged transcript for {stem}. Run process.py first.")
     words, duration = merged
     p = plan(words, duration, read_answer(audio, out))
+    applause = 0.0
+    fade_out = 1.0
+    if p.sermon:
+        with timed("episode: keep the applause after the message"):
+            end = applause_end(source or audio, p.speech_end, p.end, p.tail)
+        for w in words:   # a lone shout in the applause is kept whole or left out, never cut in two
+            if w["start"] < end < w["end"]:
+                end = w["end"] if w["end"] <= p.tail else w["start"]
+        if end > p.end + 0.5:
+            applause = end - p.speech_end
+        p.end = max(p.end, end)
+        fade_out = min(FADE_OUT_MAX, max(0.3, p.end - p.speech_end - 0.2))   # fade after the last word
     intro_len = audio_duration(intro) if intro else 0.0
     outro_len = audio_duration(outro) if outro else 0.0
 
     folder = recording_dir(out, stem)
-    parts = ([Part(intro)] if intro else []) + [Part(source or audio, p.start, p.end, fade=True)] \
-        + ([Part(outro)] if outro else [])
+    message = Part(source or audio, p.start, p.end, fade=True, fade_out=fade_out)
+    parts = ([Part(intro)] if intro else []) + [message] + ([Part(outro)] if outro else [])
     build_audio(parts, folder / f"{stem}.episode.mp3", p.info.get("title", ""))
 
     reviewed = load_words(out, stem, "reviewed")   # captions use the AI-reviewed words when there are some
@@ -349,7 +432,9 @@ def run(audio: Path, out: Path, source: Path | None = None, intro: Path | None =
     lines += ["", "Description:", info.get("description") or "(none)", "",
               f"Episode: {mmss(total)} long = {what}, {', '.join(extras)}."]
     if p.sermon:
-        lines += [f"Starts: \"{info['start_words']}\"", f"Ends: \"{info['end_words']}\"", f"Why: {p.why}"]
+        lines += [f"Starts: \"{info['start_words']}\"", f"Ends: \"{info['end_words']}\""
+                  + (f" + {applause:.0f} s of applause/room sound after it" if applause else ""),
+                  f"Why: {p.why}"]
     (folder / f"{stem}.episode.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     summary = f"episode {mmss(total)}: " + (f"message {mmss(p.start)}–{mmss(p.end)}" if p.sermon

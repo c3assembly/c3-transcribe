@@ -1,4 +1,6 @@
-# Where we are (updated 2026-12-16)
+# Where we are (updated 2026-12-18)
+
+**Applause and 4 per run (2026-12-18).** Items 1 and 2 of **Next** are built. The episode now keeps the applause after the last words (until the room quiets down or someone starts talking, at most 12 s, then a fade-out), and a run does up to 4 recordings, one per campus. 91 tests pass. The applause part was tested on generated audio only: when the first real episodes come in, listen to the last 20 seconds. With 4 recordings a run can take longer than 10 minutes, so the weekly task should run its commands in the background (item 10).
 
 **The podcast team's workflow (2026-12-16).** The team sent their workflow (`C3_Toronto_Podcast_Workflow.pdf`, 4 pages). It fits what's built: automation does files and assembly, and a person approves the cuts and the publishing. Seven points differ; they're now items 1–7 of **Next** below. The reply for the team, with their open questions, is the doc "Podcast workflow: our reply to the team": https://claude.ai/artifact/9DmrakZgGStAWGDwY37rXG. What the workflow says:
 - **Four campuses.** Downtown (also called Toronto) livestreams on YouTube, trims the video there, and it's downloaded and turned into MP3. Etobicoke, Hamilton and Midtown record service video locally and send it to Caris.
@@ -64,6 +66,8 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 - **Intro and outro** are in the Dropbox app folder `/Assets` (2026-12-07).
 - **Test task uses the session review (2026-12-07):** "C3 transcription (test, one-time)" checks first (`--check`, and stops unless exactly the expected recording is new), then runs `--agent-review`, answers every file, and runs `--finish-review`.
 - **Slack message (2026-12-07):** `slack_message.py` posts one line per episode (✅ ready, ⚠️ listen first, ❌ failed, 🔧 being fixed) through an incoming webhook. It's live in a separate test workspace.
+- **Applause kept (2026-12-18):** after the message's last words, `episode.py` keeps the sound while it stays loud (within 20 dB of the speech), up to 12 s, stopping where someone starts talking. `episode.txt` says how much was kept. How it works: [episode-method.md](episode-method.md).
+- **Up to 4 recordings per run (2026-12-18):** `--max` now defaults to 4 (was 2), so a third or fourth campus no longer waits a week.
 - **Speed (2026-12-07):** Nemotron sends up to 4 pieces at once (`transcribe_openrouter.py`), and every step logs its time (`[time] …`). 72 tests pass.
 - **No duplicate trimmed copy (2026-12-10):** when trim finds no dead air to cut, it writes only `trim.txt` (saying so) and skips the `.trimmed.mp3`/`.srt` copies, which were the same as the full recording. 74 tests pass.
 - **Subtitles for Spotify (2026-12-06):** the `.trimmed.srt` files line up with the trimmed MP3s (checked in a preview video; VLC can't show subtitles on an MP3 alone). Spotify for Creators accepts an `.srt` upload per episode (web only, Details → Upload transcript, auto-generated transcripts off). Speaker labels ("[Speaker 0]") should be removed first.
@@ -87,8 +91,8 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 
 **From the team's workflow (2026-12-16).** Items 1–2 need no answers; the rest wait on the questions in the team doc.
 
-1. **Keep the concluding applause.** The episode should end after the altar call *and* the applause that follows. The cut now ends right after the last spoken words, so it likely drops the applause.
-2. **Four campuses per run.** Raise `--max` from 2 to at least 4 (more if a campus has several services).
+1. ✅ **Keep the concluding applause** (done 2026-12-18, see **Done**). Still to do: listen to the end of the first real episodes.
+2. ✅ **Four campuses per run** (done 2026-12-18: `--max` defaults to 4). Raise it further if a campus publishes several services on one Sunday (open question below).
 3. **Downtown folder.** Proposed: whoever trims the livestream downloads it from YouTube Studio and saves it to a `Downtown` folder in the shared Dropbox. Automated YouTube downloads from the cloud are unreliable (YouTube often blocks cloud servers).
 4. **Episode record from Caris.** One record per recording: campus, date, title, preacher, optional start time. Use Caris's title and preacher before Claude's guess, and the supplied start time when there is one; missing details → ⚠️. The same record holds corrected cut times (replaces the "fix a wrong cut" file in item 12).
 5. **Run times.** Two or three runs on Sunday evening instead of one at 3 pm, so late uploads are still out before Monday.
@@ -101,13 +105,13 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 9. **Point it at the real folder.** The real folder is "PODCAST AUTOMATION 2026" (campus folders Midtown, Hamilton, Etobicoke; empty so far). Its **view-only** link was checked on 2026-12-10 (Dropbox says viewer access; `--check` lists all three campuses) and saved in the local `.env`.
    - The cloud environment "Podcast_Automation" has the new `SOURCE_LINK` and `DROPBOX_REFRESH_TOKEN` (2026-12-11). The repo moved to `c3assembly/c3-transcribe`, and the cloud fetches from it fine.
    - No `--since` needed: the folder is new, so everything in it is meant to be done.
-   - Still to do: the re-upload test above, and the readiness review (first: raise `--max 2`, so a third campus doesn't wait a week).
+   - Still to do: the re-upload test above, and the readiness review.
 10. **Create the weekly cloud task.** The Team Owner must turn on scheduled tasks first. Proposed settings:
    - **Name:** C3 weekly transcription
    - **When:** Sundays at 3 pm Toronto time (`CRON_TZ=America/Toronto 0 15 * * 0`)
    - **Repo:** `c3assembly/c3-transcribe`
    - **Model:** Sonnet 5.5
-   - **Instructions:** give every command a 10-minute timeout (600000 ms; `--finish-review` takes about 3 minutes), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
+   - **Instructions:** run each command in the background and wait for it (with 4 recordings a command can pass the 10-minute limit for one command; `--finish-review` takes about 3 minutes per recording; if one is stopped anyway, run it again, finished recordings aren't redone), run `python cloud_run.py --agent-review`, read each file it lists and write the answer file it names, run `python cloud_run.py --finish-review` (fix any answer it reports and run it again), report what was done or failed, and don't change code or commit.
 11. **Move Slack to the main workspace** (on hold, the user will decide later, together with who owns the weekly task and the run time). It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
 12. **A way to fix a wrong cut (proposed, not built).** The team writes the right times (`start 32:10, end 1:05:40`) in a small file in Dropbox. The next run rebuilds only the episode, with no new transcription, and posts ✅. Decided approach: Claude cuts, a person checks (every episode for the first 3 to 4 weeks, then only the ⚠️ ones).
 13. **Later: publish automatically.** The host is Podomatic (2026-12-16; earlier notes said Spotify for Creators). No public upload API was found, so publishing stays a manual upload. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
@@ -120,7 +124,7 @@ The run now makes the podcast episode, not just text:
 find the message (cloud session)  →  intro + message + outro  →  each levelled to -16 LUFS  →  captions shifted to match
 ```
 
-- **Where the cut goes:** the session reads the transcript as a timeline (`sermon.md`) and answers with the first and last words of the message. **Start:** where the teaching begins, after worship, welcomes, greetings, announcements and the opening prayer. **End:** after the response or salvation prayer, before communion instructions, announcements and closing worship. The code finds those exact words in the transcript and cuts in the pause before or after them, so it can't cut mid-word.
+- **Where the cut goes:** the session reads the transcript as a timeline (`sermon.md`) and answers with the first and last words of the message. **Start:** where the teaching begins, after worship, welcomes, greetings, announcements and the opening prayer. **End:** after the response or salvation prayer, before communion instructions, announcements and closing worship. The code finds those exact words in the transcript and cuts in the pause before or after them, so it can't cut mid-word. Any applause right after the last words is kept (up to 12 s), then faded out.
 - **Nobody has to watch it.** If there's no answer, the words can't be found, or the result doesn't look like a sermon (under 20 or over 70 minutes, or starting in the second half), the episode is the whole service with dead air trimmed, and `episode.txt` starts with ⚠ and says why. A badly formatted answer is reported to the session to fix before anything is uploaded.
 - **Delivered to `Done/<campus>/<name>/`:** `<name>.episode.mp3` (160k stereo, title tag set), `<name>.episode.srt` (no speaker labels, ready for Spotify's "Upload transcript"), `<name>.episode.txt` (title, series, speaker, description, where it was cut and why).
 - **Audio quality:** cut from the original recording, which the review job keeps until `--finish-review` and then deletes.

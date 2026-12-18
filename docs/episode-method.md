@@ -22,6 +22,8 @@ It answers with the **exact first and last words**, a title, the series and spea
 
 **Why quote words instead of giving times:** the AI's times are rough (the timeline line where the words appear). The code places the cut from the transcript's own word timings: 0.5 s before the first word and 1.5 s after the last, never into a neighbouring word. So a cut can't land mid-word.
 
+**Applause at the end (added 2026-12-18):** the team wants the concluding applause in the episode. Applause has no words, so the code listens for it: after the last word it keeps the sound for as long as it stays within 20 dB of the speech, and stops 0.5 s after the room has been quiet for 1.5 s. It never keeps more than 12 s, and it stops where someone starts talking (two or more words close together; a lone shout of "amen" doesn't count). The end then fades out over up to 2 s. If there's no applause, the end is the same as before. `episode.txt` says how many seconds were kept. Tested on generated audio only so far: check the end of the first real episodes.
+
 ## 2. The safety net (no human needed)
 
 | Situation | What happens |

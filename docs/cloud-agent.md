@@ -19,7 +19,7 @@ App folder (ours)                  ◄─write─   results to /Done/<campus>/<n
 
 **Why it's shrunk in the cloud:** each campus WAV is 0.2–1.8 GB. Speech recognition only needs plain mono audio (about 30 MB per hour) with the same accuracy, so the agent shrinks each copy before transcribing and deletes the big file straight away. Billing is by length, not size.
 
-**One at a time, at most 2 per run:** `--max 2` keeps each run short. OpenRouter has no free-tier hourly cap like Groq did, so this can be raised. Anything left waits for the next run.
+**One at a time, at most 4 per run:** `--max 4` (the default) covers one service from each of the four campuses. Anything left waits for the next run.
 
 Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
 
@@ -30,7 +30,7 @@ Recordings and transcripts stay in Dropbox. They never go into the GitHub repo.
 | Shared folder link | `SOURCE_LINK` environment variable (never in GitHub) | a **view-only** link to the "2026" folder |
 | Only recordings uploaded from | `--since` in the task's instructions | `--since 2026-12-06` (so it doesn't redo all of 2026) |
 | Campus folders | `--folders` | `--folders Midtown,Hamilton,Etobicoke` (sub-folders like `Etobicoke/OCT` are skipped) |
-| Most per run | `--max` | `--max 2` |
+| Most per run | `--max` | `--max 4` (the default) |
 
 `python cloud_run.py --check` lists what's new without doing anything, and `--dry-run` also shows where results would go.
 
@@ -130,8 +130,8 @@ Claude can create it from Claude Code. The plan is:
 - **Schedule:** weekly, for example Sunday 3 pm Toronto time. There's also a **Run now** button and a link the church PC can call to start it right away.
 - **Repo:** `c3assembly/c3-transcribe`
 - **Instructions:**
-  0. Give every `python cloud_run.py` command a 10-minute timeout (600000 ms). The default 2 minutes is too short: in the Dec 7 test `--finish-review` took about 2¾ minutes.
-  1. Run `python cloud_run.py --agent-review --since <start date> --folders Midtown,Hamilton,Etobicoke --max 2`.
+  0. Run each `python cloud_run.py` command in the background and wait for it to finish. A command in the foreground stops after at most 10 minutes, and with 4 recordings a command can take longer: in the Dec 7 test `--finish-review` took about 2¾ minutes for one recording. If a command was stopped anyway, run it again: finished recordings aren't redone.
+  1. Run `python cloud_run.py --agent-review --since <start date> --folders Midtown,Hamilton,Etobicoke --max 4`.
   2. It lists files to read (review batches and `sermon.md`, the message finder). Read each one and write ONLY the JSON answer to the file it names.
   3. Run `python cloud_run.py --finish-review`. If it lists problems with an answer, fix that answer and run it again.
   4. Report what was done or what failed. Don't change code or commit.

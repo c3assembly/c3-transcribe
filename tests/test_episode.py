@@ -118,6 +118,24 @@ class PlanTests(unittest.TestCase):
         self.assertAlmostEqual(p.end, last + episode.PAD_AFTER, places=2)
         self.assertEqual(p.info["title"], "Undeserved Privilege")
 
+    def test_applause_may_run_until_the_next_talking(self):
+        p = episode.plan(service(), 3600, ANSWER)
+        last = 2990 + 0.4 * (len(MESSAGE_END) - 1) + 0.3
+        self.assertAlmostEqual(p.speech_end, last, places=2)
+        self.assertEqual(p.tail, 3000.0)                           # communion starts at 50:00
+
+    def test_a_lone_shout_doesnt_stop_the_applause(self):
+        words = service()
+        words.insert(next(i for i, w in enumerate(words) if w["start"] >= 3000),
+                     {"word": "Amen!", "start": 2995.0, "end": 2995.3, "speaker": 1})
+        self.assertEqual(episode.plan(words, 3600, ANSWER).tail, 3000.0)
+
+    def test_applause_is_kept_at_most_12_seconds(self):
+        words = [w for w in service() if w["start"] < 3000]        # nothing said after the message
+        p = episode.plan(words, 3600, ANSWER)
+        self.assertAlmostEqual(p.tail, p.speech_end + episode.APPLAUSE_MAX, places=2)
+        self.assertEqual(episode.plan(words, p.speech_end + 3, ANSWER).tail, p.speech_end + 3)   # recording ends
+
     def test_cut_never_includes_part_of_a_neighbouring_word(self):
         words = service()
         p = episode.plan(words, 3600, dict(ANSWER, start_words="teaching teaching teaching teaching",
@@ -140,6 +158,51 @@ class PlanTests(unittest.TestCase):
             self.assertLess(p.start, 120, name)   # the whole service, dead air trimmed
             self.assertGreater(p.end, 3000, name)
             self.assertTrue(p.why, name)
+
+
+def make_audio(dest: Path, *pieces: tuple[str, float]) -> None:
+    """A test recording from pieces: ("speech", secs) is a tone, ("applause", secs) noise, ("quiet", secs) near silence."""
+    sources = {"speech": "sine=frequency=220:sample_rate=44100", "applause": "anoisesrc=color=pink:amplitude=0.3",
+               "quiet": "anoisesrc=color=pink:amplitude=0.001"}
+    cmd, chains = ["ffmpeg", "-v", "error", "-y"], []
+    for k, (kind, secs) in enumerate(pieces):
+        cmd += ["-f", "lavfi", "-t", str(secs), "-i", sources[kind]]
+        chains.append(f"[{k}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+                      f"volume={0.5 if kind == 'speech' else 1}[a{k}]")
+    joined = "".join(f"[a{k}]" for k in range(len(pieces))) + f"concat=n={len(pieces)}:v=0:a=1[out]"
+    subprocess.run(cmd + ["-filter_complex", ";".join(chains + [joined]), "-map", "[out]", str(dest)], check=True)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+class ApplauseTests(unittest.TestCase):
+    """applause_end on generated audio: the message's last words end at 5 s."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def end(self, *pieces, base=6.5, limit=17.0):
+        make_audio(self.dir / "rec.wav", *pieces)
+        return episode.applause_end(self.dir / "rec.wav", 5.0, base, limit)
+
+    def test_keeps_the_applause_until_the_room_quiets(self):
+        # 0.5 s pause after "amen", 6 s of applause, then quiet: ends 0.5 s after the applause.
+        self.assertAlmostEqual(self.end(("speech", 5), ("quiet", 0.5), ("applause", 6), ("quiet", 10)),
+                               12.0, delta=0.25)
+
+    def test_no_applause_keeps_the_usual_end(self):
+        self.assertEqual(self.end(("speech", 5), ("quiet", 15)), 6.5)
+
+    def test_long_applause_stops_at_the_limit(self):
+        self.assertEqual(self.end(("speech", 5), ("applause", 15)), 17.0)
+        self.assertEqual(self.end(("speech", 5), ("applause", 15), limit=9.0), 9.0)   # someone starts talking
+
+    def test_unreadable_audio_keeps_the_usual_end(self):
+        (self.dir / "broken.wav").write_bytes(b"not audio")
+        self.assertEqual(episode.applause_end(self.dir / "broken.wav", 5.0, 6.5, 17.0), 6.5)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
@@ -200,6 +263,24 @@ class BuildTests(unittest.TestCase):
         measured = json.loads(loud.stderr[loud.stderr.rindex("{"):loud.stderr.rindex("}") + 1])
         self.assertAlmostEqual(float(measured["input_i"]), episode.LUFS, delta=1.5)
         self.assertLessEqual(float(measured["input_tp"]), -0.5)
+
+    def test_keeps_the_applause_after_the_message(self):
+        # The same words, but after "amen." (ends 17.5 s) the room applauds for 6 s, then goes quiet.
+        data = self.out / "Service" / "data" / "Service.combined.m.norm.json"
+        merged = json.loads(data.read_text(encoding="utf-8"))
+        merged["words"] = [w for w in merged["words"] if w["start"] < 18]
+        merged["duration"] = 30.0
+        data.write_text(json.dumps(merged), encoding="utf-8")
+        make_audio(self.dir / "original.wav", ("speech", 17.5), ("applause", 6), ("quiet", 6.5))
+        with mock.patch.object(episode, "SERMON_MIN", 1):
+            episode.run(Path("Service.mp3"), self.out, self.dir / "original.wav",
+                        self.dir / "intro.wav", self.dir / "outro.wav")
+        folder = self.out / "Service"
+        length = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                       "default=nw=1:nk=1", str(folder / "Service.episode.mp3")],
+                                      capture_output=True, text=True).stdout)
+        self.assertAlmostEqual(length, 2 + (24.0 - 2.5) + 3, delta=0.3)   # cut 0.5 s after the applause
+        self.assertIn("s of applause/room sound after it", (folder / "Service.episode.txt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
