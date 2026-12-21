@@ -5,7 +5,10 @@
 
 # Recordings, transcripts and test data (stay on the local machine)
 output/
-benchmark/
+benchmark/*
+# ...except the trim benchmark's answer key and report (no transcript text in them)
+!benchmark/trim/
+benchmark/trim/*/
 uploads/
 logs/
 jobs.db*

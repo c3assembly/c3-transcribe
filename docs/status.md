@@ -1,5 +1,10 @@
 # Where we are (updated 2026-12-18)
 
+**Accuracy benchmarks (2026-12-21).** We can now measure how well the cut and the transcript come out, instead of guessing. How to run them: [accuracy-testing.md](accuracy-testing.md).
+- **The cut.** `trim_benchmark.py` scores where the episode starts and ends against an answer key (`benchmark/trim/truth.json`). First run: 6 recordings, Sonnet and Opus 3 tries each, using the same instructions and checks as the weekly run. All 36 tries made a valid cut (the whole-service fallback was never needed). On 4 recordings almost every answer landed within 5 s of the others. The differences are judgment calls, not misreadings: where a guest's greeting turns into the message, and whether worship during ministry time or a closing prayer belongs in. Each model once ended 6 to 7 minutes off: Sonnet kept a worship set, and Opus stopped before the closing prayer. The answer key is only *proposed* (the middle answer) until someone listens: clips and a sheet are in `benchmark/trim/listen/`. Until then the scores show agreement, not accuracy.
+- **Found along the way:** 3 of the Midtown recordings end right on the message's last words or mid-prayer (25 Jan, 1 Feb, men's event 24 Jan). The recordings themselves may be cut short.
+- **The transcript.** The answer-key drafts now compare Deepgram with Nemotron (not Whisper), and the accuracy report adds **Names right**: how many glossary names (people, places, series) came out correctly.
+
 **Applause and 4 per run (2026-12-18).** Items 1 and 2 of **Next** are built. The episode now keeps the applause after the last words (until the room quiets down or someone starts talking, at most 12 s, then a fade-out), and a run does up to 4 recordings, one per campus. 91 tests pass. The applause part was tested on generated audio only: when the first real episodes come in, listen to the last 20 seconds. With 4 recordings a run can take longer than 10 minutes, so the weekly task should run its commands in the background (item 10).
 
 **The podcast team's workflow (2026-12-16).** The team sent their workflow (`C3_Toronto_Podcast_Workflow.pdf`, 4 pages). It fits what's built: automation does files and assembly, and a person approves the cuts and the publishing. Seven points differ; they're now items 1–7 of **Next** below. The reply for the team, with their open questions, is the doc "Podcast workflow: our reply to the team": https://claude.ai/artifact/9DmrakZgGStAWGDwY37rXG. What the workflow says:
@@ -115,6 +120,12 @@ Setup details are in [cloud-agent.md](cloud-agent.md). The team board is https:/
 11. **Move Slack to the main workspace** (on hold, the user will decide later, together with who owns the weekly task and the run time). It works in the test workspace. The main workspace has hit the free plan's 10-app limit, so free up an app slot, make a new webhook there, and replace `SLACK_WEBHOOK_URL`. Steps: [cloud-agent.md](cloud-agent.md#6-slack-message-optional).
 12. **A way to fix a wrong cut (proposed, not built).** The team writes the right times (`start 32:10, end 1:05:40`) in a small file in Dropbox. The next run rebuilds only the episode, with no new transcription, and posts ✅. Decided approach: Claude cuts, a person checks (every episode for the first 3 to 4 weeks, then only the ⚠️ ones).
 13. **Later: publish automatically.** The host is Podomatic (2026-12-16; earlier notes said Spotify for Creators). No public upload API was found, so publishing stays a manual upload. Keep it manual for the first 3–4 weeks anyway, to confirm the cuts.
+
+**Accuracy (2026-12-21):**
+
+14. **Confirm the cut answer key by ear** (about 15 minutes). Play the clips in `benchmark/trim/listen/` with `listen.md` beside them, correct any time in `truth.json`, and set each to "confirmed". Decide the three judgment calls noted there: where the message starts when the greeting runs into it, and whether worship during ministry and a closing prayer belong in the episode. Then run `python trim_benchmark.py score` again. The answers may also mean the task's instructions need a clearer rule.
+15. **More answer-key recordings.** Ask the team for past hand-cut episodes together with their raw recordings. `python trim_benchmark.py locate <episode> <recording> --save` finds where each one sits, which gives a confirmed answer with no listening.
+16. **Transcript answer key on our own audio.** Pick about 10 one-minute clips (different speakers and campuses) and run `make_reference.py` on each. The team corrects the drafts, then `accuracy.py` scores word errors and names. Before that, fill `glossary.txt` with names the team confirms.
 
 ## The finished episode (built 2026-12-06)
 

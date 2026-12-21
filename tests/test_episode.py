@@ -205,6 +205,31 @@ class ApplauseTests(unittest.TestCase):
         self.assertEqual(episode.applause_end(self.dir / "broken.wav", 5.0, 6.5, 17.0), 6.5)
 
 
+class MessageEndTests(unittest.TestCase):
+    """message_end: the usual end, moved later for applause, never cutting a word in two."""
+
+    def setUp(self):
+        self.words = [{"word": "amen", "start": 4.5, "end": 5.0}, {"word": "yeah", "start": 9.0, "end": 9.6}]
+        self.plan = episode.Plan(0.0, 6.5, True, "", {}, speech_end=5.0, tail=17.0)
+
+    def end(self, heard: float) -> float:
+        with mock.patch.object(episode, "applause_end", return_value=heard):
+            return episode.message_end(self.plan, self.words, Path("rec.wav"))
+
+    def test_keeps_the_applause(self):
+        self.assertEqual(self.end(12.0), 12.0)
+
+    def test_no_applause_keeps_the_usual_end(self):
+        self.assertEqual(self.end(6.5), 6.5)
+
+    def test_a_shout_in_the_applause_is_kept_whole(self):
+        self.assertEqual(self.end(9.3), 9.6)
+
+    def test_a_shout_past_the_limit_is_left_out(self):
+        self.plan.tail = 9.4
+        self.assertEqual(self.end(9.3), 9.0)
+
+
 @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class BuildTests(unittest.TestCase):
     """A real, tiny episode: 2 s intro + a 15.5 s cut from a 20 s 'recording' + 3 s outro."""

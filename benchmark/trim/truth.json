@@ -1,0 +1,59 @@
+{
+  "about": "Answer key for trim_benchmark.py: where the message (sermon) really starts and ends in each test recording. Times are in the recording. See the docstring of trim_benchmark.py for the fields.",
+  "recordings": {
+    "260125_0182_34": {
+      "audio": "260125_0182_34.wav",
+      "message": true,
+      "start": "1:20.4",
+      "end": "29:28.6",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "Midtown 25 Jan; the recording may be cut off. Check the start: 4 answers start at 1:20 (the theme for the year), 2 start at 0:46 (the greeting turns into teaching). Both are in the start clip. The recording ends right after the last words."
+    },
+    "260124_0181_34": {
+      "audio": "2026.08.16_Ps Katie/260124_0181_34.trimmed.mp3",
+      "message": true,
+      "start": "2:16.8",
+      "end": "30:26.0",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "Midtown men's event 24 Jan; ends with prayer ministry and worship. Check the start: 3 answers start at 2:17 (the opening question), 2 at about 1:51 (the speaker announces a challenging word). Both are in the start clip. The end is during prayer ministry; the recording stops mid-sentence at 37:29."
+    },
+    "260201_0185_34": {
+      "audio": "Midtown/260201_0185_34.wav",
+      "message": true,
+      "start": "0:58.3",
+      "end": "46:38.6",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "All agree except one start at 1:02 (the Bible reading). The recording ends during the salvation prayer."
+    },
+    "260222_0188_34": {
+      "audio": "Midtown/260222_0188_34.wav",
+      "message": true,
+      "start": "3:22.7",
+      "end": "42:11.5",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "Check the end: 5 answers end at 42:11 after the closing prayer, which keeps about 5 min of worship song during ministry (36:17 to 41:30). 1 answer ends at 36:17, before the song."
+    },
+    "2026.08.16_Ps Katie": {
+      "audio": "2026.08.16_Ps Katie/2026.08.16_Ps Katie.trimmed.mp3",
+      "message": true,
+      "start": "7:50.7",
+      "end": "49:29.1",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "Hamilton guest speaker. All 6 answers agree."
+    },
+    "2026-18-26-2ndService": {
+      "audio": null,
+      "message": true,
+      "start": "8:15.5",
+      "end": "46:55.7",
+      "applause_end": null,
+      "status": "proposed",
+      "note": "Older Deepgram + Turbo transcript; no local audio. Check the end: 4 answers end after the call to praise (46:55); 2 keep the welcome-spot notice and a closing prayer over everyone (to about 47:53)."
+    }
+  }
+}

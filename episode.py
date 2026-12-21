@@ -329,6 +329,18 @@ def applause_end(path: Path, speech_end: float, base: float, limit: float) -> fl
     return min(limit, t0 + len(levels) * FRAME)
 
 
+def message_end(p: Plan, words: list[dict], path: Path) -> float:
+    """Where the cut-out message ends: after the applause that follows the last words, if there is some.
+
+    A lone shout in the applause is kept whole or left out, never cut in two.
+    """
+    end = applause_end(path, p.speech_end, p.end, p.tail)
+    for w in words:
+        if w["start"] < end < w["end"]:
+            end = w["end"] if w["end"] <= p.tail else w["start"]
+    return max(p.end, end)
+
+
 # --- Building the audio ------------------------------------------------------------------------
 
 @dataclass
@@ -400,13 +412,10 @@ def run(audio: Path, out: Path, source: Path | None = None, intro: Path | None =
     fade_out = 1.0
     if p.sermon:
         with timed("episode: keep the applause after the message"):
-            end = applause_end(source or audio, p.speech_end, p.end, p.tail)
-        for w in words:   # a lone shout in the applause is kept whole or left out, never cut in two
-            if w["start"] < end < w["end"]:
-                end = w["end"] if w["end"] <= p.tail else w["start"]
+            end = message_end(p, words, source or audio)
         if end > p.end + 0.5:
             applause = end - p.speech_end
-        p.end = max(p.end, end)
+        p.end = end
         fade_out = min(FADE_OUT_MAX, max(0.3, p.end - p.speech_end - 0.2))   # fade after the last word
     intro_len = audio_duration(intro) if intro else 0.0
     outro_len = audio_duration(outro) if outro else 0.0
